@@ -1,5 +1,7 @@
 # Ko-Rema
 
+Desk is a Solana port of Ko-Rema (github.com/0xNexuz/ko-rema), MIT licensed.
+
 > **Every lender reads a price as a fact. Ko-Rema treats it as a claim.**
 
 **Bonzo attack, replayed live on Solana devnet:** a normal lender pays out $500 against 3 ORCA. Ko-Rema pays $0, refuses the loan and pauses ORCA, with its reason written on Solana in the same transaction.
