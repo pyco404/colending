@@ -24,6 +24,10 @@ services:
         value: https://ko-rema-agent.onrender.com
       - key: JUPITER_QUOTE_API
         value: https://lite-api.jup.ag/swap/v1/quote
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ANTHROPIC_MODEL
+        value: claude-sonnet-5-5
       - key: LLM_PROVIDER
         value: glm
       - key: GLM_API_KEY

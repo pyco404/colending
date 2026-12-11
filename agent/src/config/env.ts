@@ -48,6 +48,9 @@ export interface AgentConfig {
   jupiterQuoteApi: string;
   /** Public URL where clients reach this agent. */
   publicUrl: string;
+  /** Claude goes first whenever a key is set; llmProvider is the second choice. */
+  anthropicApiKey: string;
+  anthropicModel: string;
   llmProvider: "glm" | "gemini" | "openai";
   glmApiKey: string;
   glmModel: string;
@@ -138,6 +141,8 @@ export function loadConfig(): AgentConfig {
     usdcMint: process.env.USDC_MINT || dep?.usdcMint || "",
     jupiterQuoteApi: process.env.JUPITER_QUOTE_API || "https://lite-api.jup.ag/swap/v1/quote",
     publicUrl: (process.env.AGENT_PUBLIC_URL || "http://localhost:4000").replace(/\/$/, ""),
+    anthropicApiKey: process.env.ANTHROPIC_API_KEY || "",
+    anthropicModel: process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5",
     llmProvider:
       process.env.LLM_PROVIDER === "openai"
         ? "openai"

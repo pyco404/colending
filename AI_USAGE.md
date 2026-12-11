@@ -39,5 +39,5 @@ Every commit after the first five is a small, separate step, pushed as I went. S
 
 - **Me:** the idea, the design of the safety rules, and which sponsor tech does which job. I tested every on chain path and checked every number in the README against HashScan.
 - **AI coding assistants (Gemini in Antigravity, then Claude Code):** wrote and refactored code to my instructions, reviewed the code, and helped draft the docs.
-- **Inside the product:** GLM (by Z.ai) is the agent's own model. It proposes loan terms and judges whether a price move is real, and fixed rules check every decision it makes.
+- **Inside the product:** Claude (Anthropic, `claude-sonnet-5-5` by default) is the agent's own model when `ANTHROPIC_API_KEY` is set; GLM (by Z.ai), Gemini or OpenAI is the second choice. The model proposes loan terms and judges whether a price move is real, and fixed rules check every decision it makes. With no model available, the fixed rules decide alone.
 - **Demo video:** the voice over was made with ElevenLabs.

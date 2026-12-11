@@ -1,4 +1,12 @@
 import {
+  AnthropicMessagesClient,
+  AnthropicProvider,
+  DEFAULT_ANTHROPIC_MODEL,
+  DEFENSE_OUTPUT_SCHEMA,
+  OutputSchema,
+  STRATEGY_OUTPUT_SCHEMA,
+} from "./anthropic.js";
+import {
   AgentStrategyAction,
   AgentStrategyProposal,
   OrderbookTelemetry,
@@ -353,15 +361,26 @@ export function clampDefenseDecision(
  * inside the deterministic safety envelope.
  */
 export class StrategyAgent {
-  constructor(private readonly config: AgentConfig) {}
+  private readonly anthropic: AnthropicProvider | null;
 
-  isConfigured(): boolean {
+  constructor(
+    private readonly config: AgentConfig,
+    anthropicClient?: AnthropicMessagesClient
+  ) {
+    this.anthropic =
+      config.anthropicApiKey || anthropicClient
+        ? new AnthropicProvider(config.anthropicApiKey, config.anthropicModel || DEFAULT_ANTHROPIC_MODEL, anthropicClient)
+        : null;
+  }
+
+  /** The provider named by LLM_PROVIDER has a key (the second choice after Claude). */
+  private legacyConfigured(): boolean {
     if (this.config.llmProvider === "glm") return Boolean(this.config.glmApiKey);
     if (this.config.llmProvider === "gemini") return Boolean(this.config.geminiApiKey);
     return Boolean(this.config.openaiApiKey);
   }
 
-  modelName(): string {
+  private legacyModelName(): string {
     return this.config.llmProvider === "glm"
       ? `glm:${this.config.glmModel}`
       : this.config.llmProvider === "gemini"
@@ -369,26 +388,53 @@ export class StrategyAgent {
         : `openai:${this.config.openaiModel}`;
   }
 
+  isConfigured(): boolean {
+    return this.anthropic !== null || this.legacyConfigured();
+  }
+
+  /** The model that answers first: Claude when ANTHROPIC_API_KEY is set, else LLM_PROVIDER's model. */
+  modelName(): string {
+    if (this.anthropic) return `anthropic:${this.anthropic.model}`;
+    return this.isConfigured() ? this.legacyModelName() : "rules-only";
+  }
+
   /** One model call at a time: the free GLM tier rejects parallel calls, which used to drop the agent to rules-only. */
   private queue: Promise<unknown> = Promise.resolve();
 
-  private async complete(prompt: string): Promise<string> {
+  /**
+   * Asks the models in order: Claude (if ANTHROPIC_API_KEY is set), then LLM_PROVIDER's model.
+   * Throws when none answers, and the caller falls back to the fixed rules.
+   */
+  private async complete(prompt: string, schema: OutputSchema): Promise<{ text: string; model: string }> {
     if (!this.isConfigured()) throw new Error("No LLM API key configured");
-    const run = async (): Promise<string> => {
-      let lastErr: unknown;
-      for (let attempt = 0; attempt < 4; attempt++) {
+    const run = async (): Promise<{ text: string; model: string }> => {
+      const errors: unknown[] = [];
+      if (this.anthropic) {
         try {
-          return this.config.llmProvider === "glm"
-            ? await this.callGlm(prompt)
-            : this.config.llmProvider === "gemini"
-              ? await this.callGemini(prompt)
-              : await this.callOpenAi(prompt);
+          // The SDK retries once on its own; no extra loop here.
+          return { text: await this.anthropic.complete(prompt, schema), model: `anthropic:${this.anthropic.model}` };
         } catch (err) {
-          lastErr = err;
-          await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+          errors.push(err);
+          console.error("[ko-rema/strategy] Claude unavailable:", err instanceof Error ? err.message : err);
         }
       }
-      throw lastErr;
+      if (this.legacyConfigured()) {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          try {
+            const text =
+              this.config.llmProvider === "glm"
+                ? await this.callGlm(prompt)
+                : this.config.llmProvider === "gemini"
+                  ? await this.callGemini(prompt)
+                  : await this.callOpenAi(prompt);
+            return { text, model: this.legacyModelName() };
+          } catch (err) {
+            errors.push(err);
+            await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+          }
+        }
+      }
+      throw errors[errors.length - 1] ?? new Error("No model answered");
     };
     const next = this.queue.then(run, run);
     this.queue = next.catch(() => undefined);
@@ -404,8 +450,9 @@ export class StrategyAgent {
     let parsed: RawAiStrategyOutput;
     let modelUsed = this.modelName();
     try {
-      const rawText = await this.complete(this.buildPrompt(ctx, facts));
-      parsed = this.parseJsonOutput(rawText);
+      const answer = await this.complete(this.buildPrompt(ctx, facts), STRATEGY_OUTPUT_SCHEMA);
+      modelUsed = answer.model;
+      parsed = this.parseJsonOutput(answer.text);
     } catch (err) {
       console.error("[ko-rema/strategy] LLM unavailable, fixed rules decide alone:", err);
       modelUsed = "rules-only (AI unavailable)";
@@ -464,8 +511,9 @@ export class StrategyAgent {
       Number.isFinite(ctx.debtUsdc) && ctx.debtUsdc < 1e9 && (ctx.cexHealth === undefined || ctx.cexHealth < 1e4);
     if (!sane) return clampDefenseDecision({}, ctx, "rules-only (inputs out of range)");
     try {
-      const text = await this.complete(prompt);
-      raw = JSON.parse(extractJson(text));
+      const answer = await this.complete(prompt, DEFENSE_OUTPUT_SCHEMA);
+      modelUsed = answer.model;
+      raw = JSON.parse(extractJson(answer.text));
     } catch (err) {
       console.error("[ko-rema/defense-ai] LLM unavailable, fixed rules decide alone:", err);
       modelUsed = "rules-only (AI unavailable)";

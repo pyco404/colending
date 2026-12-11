@@ -68,7 +68,7 @@ defense.setPolicyOverrides({ maxHoldMinutes: policy.maxHoldMinutes, holdMinCexHe
 
 const link = (sig: string) => solscanUrl("tx", sig, cluster);
 const log = (...a: unknown[]) => console.log("[e2e]", ...a);
-const proof: Record<string, unknown> = { cluster, programId: config.programId, agent: chain.agentPublicKey()?.toBase58(), model: strategy.isConfigured() ? config.llmProvider : "rules-only", ranAt: new Date().toISOString() };
+const proof: Record<string, unknown> = { cluster, programId: config.programId, agent: chain.agentPublicKey()?.toBase58(), model: strategy.modelName(), ranAt: new Date().toISOString() };
 
 const market: MarketKey = (arg("market") as MarketKey) ?? "sol";
 const def = config.markets[market];

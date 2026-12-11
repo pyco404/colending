@@ -127,7 +127,7 @@ export function createApiServer(deps: {
   /** The agent's identity: a public key, the program it signs for, its endpoints and track record. */
   app.get("/agent", async (_req, res) => {
     try {
-      const identity = await deps.accounts.readAgentIdentity(deps.strategyAgent.isConfigured() ? deps.config.llmProvider : "rules-only");
+      const identity = await deps.accounts.readAgentIdentity(deps.strategyAgent.modelName());
       res.json({
         name: "Ko-Rema",
         description: "AI lending agent: values collateral at min(oracle, real sell quote for the exact size) and refuses prices that are not real.",
@@ -261,7 +261,7 @@ export function createApiServer(deps: {
   app.get("/api/accounts", async (_req, res) => {
     try {
       const [agentIdentity, markets, policy] = await Promise.all([
-        deps.accounts.readAgentIdentity(deps.strategyAgent.isConfigured() ? deps.config.llmProvider : "rules-only"),
+        deps.accounts.readAgentIdentity(deps.strategyAgent.modelName()),
         Promise.all(MARKET_KEYS.map((k) => deps.accounts.readMarket(k).then((m) => ({ key: k, ...m })).catch(() => null))),
         deps.accounts.readPolicy().catch(() => null),
       ]);

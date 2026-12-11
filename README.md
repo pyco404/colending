@@ -79,12 +79,12 @@ There are two layers. The AI chooses the strategy; fixed rules decide what it is
 | Never lend more than could be sold within this much slippage | 3% |
 | Hard cap per loan | 500 USDC |
 
-**2. AI decisions** ([`agent/src/adapters/strategyAgent.ts`](agent/src/adapters/strategyAgent.ts)). An LLM (GLM, Gemini or OpenAI) makes two kinds of decision, and fixed rules clamp both before anything runs.
+**2. AI decisions** ([`agent/src/adapters/strategyAgent.ts`](agent/src/adapters/strategyAgent.ts)). An LLM makes two kinds of decision, and fixed rules clamp both before anything runs. Claude (`claude-sonnet-5-5` by default, set with `ANTHROPIC_MODEL`) answers first when `ANTHROPIC_API_KEY` is set and returns JSON that must match a fixed schema; GLM, Gemini or OpenAI (`LLM_PROVIDER`) is the second choice.
 
 - **New loans.** It reads the real quotes, the exchange order book (skew, spread, recent trades) and the open book, and can tighten the loan-to-value or lend less than the rules allow. It can never lend more.
 - **Open loans.** When a loan's exit health drops below 1.15, it chooses: hold, sell up to half the collateral early, or liquidate in a number of chunks it picks. Below 1.0 liquidation is forced, and no chunk may be bigger than what sells inside the 3% slippage cap ([`agent/src/loops/defense.ts`](agent/src/loops/defense.ts)).
 
-The explanation you see is checked: if the model quotes any dollar figure or percentage the code did not compute, its text is replaced with one written from the computed numbers. If the model is down or no key is set, the fixed rules decide alone and the app says so.
+The explanation you see is checked: if the model quotes any dollar figure or percentage the code did not compute, its text is replaced with one written from the computed numbers. If the model is down, times out (30 s) or returns invalid JSON, or no key is set, the fixed rules decide alone and the app says so.
 
 ---
 
