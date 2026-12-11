@@ -49,8 +49,8 @@ export default function LabPage() {
 
   return (
     <div className="space-y-10">
-      <PageHeader code="KR—05" meta="Scenario lab" title="Can it be" outline="fooled?">
-        Every lender reads a price as a fact. Ko-Rema treats a price move as a claim and checks it
+      <PageHeader code="DK—05" meta="Scenario lab" title="Can it be" outline="fooled?">
+        Every lender reads a price as a fact. Desk treats a price move as a claim and checks it
         against the exchanges, the Jupiter routes and what it would cost to fake. Each scenario below
         takes today&apos;s live market, changes one thing, and runs the agent&apos;s real decision code
         and its AI. No money moves and no loan is opened; each run is written to the agent's public log on Solana.
@@ -67,7 +67,7 @@ export default function LabPage() {
         <p className="max-w-[68ch] text-[15px] leading-relaxed text-ink/85">
           To steal with inflated collateral, an attacker has to push the exchange order books the oracle
           reads AND the Jupiter routes, far enough that a loan is worth more than the collateral.
-          Ko-Rema measures that cost live and keeps total lending in each market below half of it.
+          Desk measures that cost live and keeps total lending in each market below half of it.
         </p>
         <div className="grid gap-3 sm:grid-cols-3">
           {(markets.length ? markets : [{ key: "sol" }, { key: "jitosol" }, { key: "jup" }, { key: "orca" }]).map((m) => {
@@ -130,7 +130,7 @@ export default function LabPage() {
                       <p className="mt-2 text-[14px] leading-relaxed text-ink/80">{r.naive.outcome}</p>
                     </div>
                     <div className="box bg-ink px-4 py-4 text-paper">
-                      <div className="label text-paper/70">Ko-Rema</div>
+                      <div className="label text-paper/70">Desk</div>
                       <div className="mt-2 flex items-end gap-3">
                         <PixelAgent mood={moodFor(r.koRema.action)} className="h-12 w-auto shrink-0" />
                         <div className="font-display text-xl uppercase leading-tight">{r.koRema.action}</div>

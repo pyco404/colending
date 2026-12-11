@@ -80,8 +80,8 @@ export default function PositionsPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        code="KR—03"
-        meta="Read from the Ko-Rema program"
+        code="DK—03"
+        meta="Read from the Desk program"
         title="Open"
         outline="positions"
         action={<RefreshButton onClick={load} loading={loading} />}

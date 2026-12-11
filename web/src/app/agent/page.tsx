@@ -79,7 +79,7 @@ export default function AgentPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        code="KR—06"
+        code="DK—06"
         meta={`Read from ${CLUSTER_LABEL}`}
         title="The agent and"
         outline="its rulebook"

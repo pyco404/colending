@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 /**
- * The Keeper: Ko-Rema's agent drawn as a pixel sprite. It stands at the exit
+ * The Keeper: Desk's agent drawn as a pixel sprite. It stands at the exit
  * and speaks in pixel windows wherever the agent has something to say.
  */
 
@@ -46,7 +46,7 @@ export function PixelAgent({
   lens = false,
   animate = true,
   className,
-  title = "Ko-Rema agent",
+  title = "Desk agent",
   x,
   y,
   width,

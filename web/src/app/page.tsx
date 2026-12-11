@@ -387,7 +387,7 @@ export default function BorrowPage() {
       <section className="grid items-start gap-8 lg:grid-cols-12 lg:gap-10">
         <div className="lg:col-span-7">
           <div className="label fade-in flex flex-wrap items-center gap-x-4 gap-y-2 text-ink/80">
-            <span className="bg-ink px-2 py-1 text-paper">KR—01</span>
+            <span className="bg-ink px-2 py-1 text-paper">DK—01</span>
             <span>Autonomous credit agent</span>
             <span className="inline-flex items-center gap-2 text-signal">
               <span className="h-2 w-2 bg-signal" />
@@ -417,7 +417,7 @@ export default function BorrowPage() {
             className="fade-up mt-7 max-w-[58ch] text-base leading-relaxed text-ink/85 sm:text-[17px]"
             style={{ ["--d" as string]: "500ms" }}
           >
-            An oracle can lie. A market can&apos;t. Ko-Rema lends USDC against SOL, jitoSOL, JUP and
+            An oracle can lie. A market can&apos;t. Desk lends USDC against SOL, jitoSOL, JUP and
             ORCA, and values that collateral at what it would actually sell for on Jupiter
             right now. An AI agent sets the terms inside fixed safety limits and writes every
             decision to Solana before it acts.
@@ -658,12 +658,12 @@ export default function BorrowPage() {
           <div className="blueprint box relative p-5 sm:p-6 lg:col-span-7">
             <div className="flex flex-wrap items-end justify-between gap-2 border-b border-white/50 pb-4">
               <h3 className="font-display text-3xl uppercase leading-none">The agent&apos;s answer</h3>
-              <span className="font-mono text-[11px] text-white/75">ko-rema agent</span>
+              <span className="font-mono text-[11px] text-white/75">desk agent</span>
             </div>
 
             <div className="mt-5 flex items-end gap-3 sm:gap-4">
               <PixelAgent mood={mood} lens className="h-16 w-auto shrink-0 sm:h-20" />
-              <PixelWindow title="ko-rema agent" mood={mood} className="min-w-0 flex-1">
+              <PixelWindow title="desk agent" mood={mood} className="min-w-0 flex-1">
                 <span aria-live="polite">{headline}</span>
               </PixelWindow>
             </div>
@@ -774,7 +774,7 @@ export default function BorrowPage() {
             <div className="flex h-full items-center gap-4">
               <PixelAgent mood="idle" className="h-16 w-auto shrink-0" />
               <p className="text-[15px] leading-relaxed text-ink/75">
-                A normal lender reads the oracle and pays out $500. Ko-Rema checks what 3 ORCA would really
+                A normal lender reads the oracle and pays out $500. Desk checks what 3 ORCA would really
                 sell for, a few dollars, refuses, and pauses ORCA for everyone until the prices agree.
               </p>
             </div>

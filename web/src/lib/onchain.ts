@@ -1,5 +1,5 @@
 /**
- * Reads Ko-Rema's program accounts straight from Solana in the browser: the rulebook (Policy PDA),
+ * Reads Desk's program accounts straight from Solana in the browser: the rulebook (Policy PDA),
  * each market (Market PDA), a borrower's credit (BorrowerCredit PDA) and the program config.
  * Nothing here goes through the agent's server.
  */

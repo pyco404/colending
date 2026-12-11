@@ -43,7 +43,7 @@ export default function LogsPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        code="KR—05"
+        code="DK—05"
         meta={`Read from ${CLUSTER_LABEL} RPC`}
         title="Audit"
         outline="log"

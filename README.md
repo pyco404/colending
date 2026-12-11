@@ -1,25 +1,25 @@
-# Ko-Rema
+# Desk
 
 Desk is a Solana port of Ko-Rema (github.com/0xNexuz/ko-rema), MIT licensed.
 
-> **Every lender reads a price as a fact. Ko-Rema treats it as a claim.**
+> **Every lender reads a price as a fact. Desk treats it as a claim.**
 
-**Bonzo attack, replayed live on Solana devnet:** a normal lender pays out $500 against 3 ORCA. Ko-Rema pays $0, refuses the loan and pauses ORCA, with its reason written on Solana in the same transaction.
+**Bonzo attack, replayed live on Solana devnet:** a normal lender pays out $500 against 3 ORCA. Desk pays $0, refuses the loan and pauses ORCA, with its reason written on Solana in the same transaction.
 
-Ko-Rema is an AI lending agent on Solana. You deposit SOL, jitoSOL, JUP or ORCA and borrow USDC. Before it lends, and while your loan is open, the agent asks one question every lender skips: **is this price real?** It checks Pyth and the exchanges, the real Jupiter sell quote for your exact size, and what it would cost someone to fake the price, then acts differently depending on the answer.
+Desk is an AI lending agent on Solana. You deposit SOL, jitoSOL, JUP or ORCA and borrow USDC. Before it lends, and while your loan is open, the agent asks one question every lender skips: **is this price real?** It checks Pyth and the exchanges, the real Jupiter sell quote for your exact size, and what it would cost someone to fake the price, then acts differently depending on the answer.
 
 Loans run on **devnet** with free test tokens. Every price and every sell quote comes from **mainnet**, read only, so the numbers are real.
 
-**Program (devnet):** [`6iPADawRVHc4WBofh4hCDxvQXLcACEtbHnubqkFqvR2`](https://solscan.io/account/6iPADawRVHc4WBofh4hCDxvQXLcACEtbHnubqkFqvR2?cluster=devnet) · **Live app:** [korema.vercel.app](https://korema.vercel.app) · **Agent status:** [ko-rema-agent.onrender.com/health](https://ko-rema-agent.onrender.com/health)
+**Program (devnet):** [`6iPADawRVHc4WBofh4hCDxvQXLcACEtbHnubqkFqvR2`](https://solscan.io/account/6iPADawRVHc4WBofh4hCDxvQXLcACEtbHnubqkFqvR2?cluster=devnet) · **Live app:** `<WEB_URL>` · **Agent status:** `<AGENT_URL>/health`
 
 Originally built on Hedera for [ETHGlobal Agentic Markets](https://ethglobal.com/events/agenticmarkets); this is the Solana port. How I used AI to build it: [AI_USAGE.md](AI_USAGE.md).
 
 **Check it from your terminal, no keys needed** (after `npm install`):
 
 - `npm run verify` reads the program's accounts on devnet, checks that the agent's `/agent` key is the key the program trusts, asks the agent for a live quote and compares it with a Jupiter quote fetched on your machine, then lists the agent's latest decision memos straight from the RPC.
-- `npm run credit -- <wallet>` reads any borrower's credit account. Your credit follows your wallet: any lender can read it and price you from it, not only Ko-Rema.
+- `npm run credit -- <wallet>` reads any borrower's credit account. Your credit follows your wallet: any lender can read it and price you from it, not only Desk.
 
-![Ko-Rema home page](docs/images/hero.jpg)
+![Desk home page](docs/images/hero.jpg)
 
 ---
 
@@ -29,13 +29,13 @@ On July 11, 2026, Bonzo Lend, the largest lending app on Hedera, lost about **$9
 
 Bonzo's own contracts worked exactly as designed. The flaw was the question they asked: *"what does the price feed say this is worth?"*
 
-Ko-Rema asks a different question: *"if I had to sell this collateral right now, how much USDC would I really get?"* Nobody could have sold $3 of tokens for $9 million, so a lender that checks the exit would have refused the loan. We built that lender, then replayed the same attack against it on Solana devnet with ORCA as the thin market. It refused the loan, paused the market, and logged why.
+Desk asks a different question: *"if I had to sell this collateral right now, how much USDC would I really get?"* Nobody could have sold $3 of tokens for $9 million, so a lender that checks the exit would have refused the loan. We built that lender, then replayed the same attack against it on Solana devnet with ORCA as the thin market. It refused the loan, paused the market, and logged why.
 
 ---
 
 ## How it tells a real price from a fake one
 
-| What is happening | The evidence | A naive lender | Ko-Rema |
+| What is happening | The evidence | A naive lender | Desk |
 |---|---|---|---|
 | Fake oracle price (the Bonzo attack) | The oracle jumps, Jupiter and the exchanges don't | Lends against it, loses the loan | **Refuses and pauses the market** |
 | Pumped pool | Jupiter's route jumps, the exchanges don't | Lends against the pumped price | **Refuses and pauses the market** |
@@ -44,7 +44,7 @@ Ko-Rema asks a different question: *"if I had to sell this collateral right now,
 | jitoSOL trades below what it redeems for | jitoSOL is under its Jito stake pool value on Jupiter, SOL itself is flat | Sells the jitoSOL at the discount, the borrower eats it | **Holds.** jitoSOL has a second exit: the stake pool redeems it for SOL. A discount to that is a depeg, not a loss |
 | Real crash | Jupiter and the exchanges fall together | Dumps everything at once | **Liquidates**, in as many chunks as live Jupiter depth requires to stay inside the 3% slippage cap (one if the route can take it all) |
 
-Each row is a button on the [Lab page](https://korema.vercel.app/lab): it takes today's live market, changes one thing, and runs the agent's real code and model. The first row also runs for real on devnet from the Borrow page.
+Each row is a button on the [Lab page](<WEB_URL>/lab): it takes today's live market, changes one thing, and runs the agent's real code and model. The first row also runs for real on devnet from the Borrow page.
 
 ---
 
@@ -124,7 +124,7 @@ Instructions: `init_market`, `deposit_and_borrow` (needs the agent's signature f
 | Identity | `GET /agent`: the agent's public key, the program it signs for, its endpoints and track record. The program's `Config` account names the same key |
 | x402, pay per answer | `POST /x402/assess` (0.0025 USDC) and `POST /x402/quote` (0.005 USDC), paid in USDC on Solana devnet with the `exact` scheme, settled by the x402.org facilitator. The first call answers `402` with the price; you pay only when there is an answer |
 
-The [Developers page](https://korema.vercel.app/developers) has copy-paste code for each.
+The [Developers page](<WEB_URL>/developers) has copy-paste code for each.
 
 ---
 
