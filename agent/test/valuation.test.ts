@@ -49,8 +49,8 @@ describe("Ko-Rema Deterministic Valuation Engine", () => {
     ];
 
     const decision = evaluateLoanRequest({
-      marketKey: "hbarx",
-      collateralSymbol: "HBARX",
+      marketKey: "jitosol",
+      collateralSymbol: "jitoSOL",
       collateralAmount: 1000,
       requestedUsdc: 60,
       oraclePriceUsd: 0.118,
@@ -72,8 +72,8 @@ describe("Ko-Rema Deterministic Valuation Engine", () => {
     // Very shallow $1,500 AMM pool -> 3% slippage cap yields low liquidation capacity
     const thinV2 = makeAmmCurve(0.1, 1_500);
     const decision = evaluateLoanRequest({
-      marketKey: "hbarx",
-      collateralSymbol: "HBARX",
+      marketKey: "jitosol",
+      collateralSymbol: "jitoSOL",
       collateralAmount: 3000, // $300 oracle value
       requestedUsdc: 180,
       oraclePriceUsd: 0.1,
@@ -92,8 +92,8 @@ describe("Ko-Rema Deterministic Valuation Engine", () => {
   it("refuses Bonzo-style fake oracle price spike and trips circuit breaker", () => {
     const realV2 = makeAmmCurve(0.1, 25_000);
     const decision = evaluateLoanRequest({
-      marketKey: "hbarx",
-      collateralSymbol: "HBARX",
+      marketKey: "jitosol",
+      collateralSymbol: "jitoSOL",
       collateralAmount: 2000,
       requestedUsdc: 500,
       oraclePriceUsd: 0.5, // 5x fake oracle price ($1,000 reported vs ~$200 real exit)
@@ -113,8 +113,8 @@ describe("Ko-Rema Deterministic Valuation Engine", () => {
 
   it("rejects requests when market is already paused", () => {
     const decision = evaluateLoanRequest({
-      marketKey: "hbarx",
-      collateralSymbol: "HBARX",
+      marketKey: "jitosol",
+      collateralSymbol: "jitoSOL",
       collateralAmount: 1000,
       requestedUsdc: 50,
       oraclePriceUsd: 0.1,

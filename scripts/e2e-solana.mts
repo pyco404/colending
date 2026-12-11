@@ -174,6 +174,9 @@ fs.writeFileSync(out, JSON.stringify(proof, null, 2) + "\n");
 log(`wrote ${out}`);
 if (cluster === "devnet") {
   // The landing page shows this run as its proof.
+  const deploymentFile = path.join(ROOT, "deployments", "devnet.json");
+  const deployment = JSON.parse(fs.readFileSync(deploymentFile, "utf8"));
+  fs.writeFileSync(deploymentFile, JSON.stringify({ ...deployment, demoBorrower: borrower.publicKey.toBase58() }, null, 2) + "\n");
   const webProof = path.join(ROOT, "web/src/lib/e2e-proof.json");
   fs.writeFileSync(webProof, JSON.stringify(proof, null, 2) + "\n");
   log(`wrote ${webProof}`);

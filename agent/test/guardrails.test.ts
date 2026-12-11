@@ -26,7 +26,7 @@ const RISK = {
 };
 
 const TELEMETRY = {
-  orderbookId: "HBARX-USDC",
+  orderbookId: "JITOSOL-USDC",
   bidDepthUsdc: 1200,
   askDepthUsdc: 4800,
   bidAskSkew: -0.6,
@@ -38,8 +38,8 @@ const TELEMETRY = {
 describe("two-sided manipulation guard", () => {
   it("pauses when the pool is pumped far above an independent oracle", () => {
     const d = evaluateLoanRequest({
-      marketKey: "sauce",
-      collateralSymbol: "SAUCE",
+      marketKey: "orca",
+      collateralSymbol: "ORCA",
       collateralAmount: 10_000,
       requestedUsdc: 50,
       oraclePriceUsd: 0.0074,
@@ -56,8 +56,8 @@ describe("two-sided manipulation guard", () => {
 
 describe("AI reasoning is checked against computed numbers", () => {
   const det = evaluateLoanRequest({
-    marketKey: "hbarx",
-    collateralSymbol: "HBARX",
+    marketKey: "jitosol",
+    collateralSymbol: "jitoSOL",
     collateralAmount: 2000,
     requestedUsdc: 120,
     oraclePriceUsd: 0.118,
@@ -95,7 +95,7 @@ describe("AI reasoning is checked against computed numbers", () => {
 describe("defense decision guardrails", () => {
   const ctx = {
     loanId: 7,
-    symbol: "HBARX",
+    symbol: "jitoSOL",
     health: 0.9,
     warningHealth: 1.15,
     collateralAmount: 1000,
@@ -129,18 +129,18 @@ describe("defense decision guardrails", () => {
 });
 
 describe("opening health, exposure and reason codes", () => {
-  const SAUCE_RISK = { ...RISK, liquidationThresholdBps: 7800 };
+  const ORCA_RISK = { ...RISK, liquidationThresholdBps: 7800 };
   const deepPool = (price: number) => (s: number) => s * price;
 
   it("never approves a loan that would open inside the defense warning band", () => {
     const d = evaluateLoanRequest({
-      marketKey: "sauce",
-      collateralSymbol: "SAUCE",
+      marketKey: "orca",
+      collateralSymbol: "ORCA",
       collateralAmount: 50_000,
       requestedUsdc: 500,
       oraclePriceUsd: 0.0076,
       marketPaused: false,
-      risk: SAUCE_RISK,
+      risk: ORCA_RISK,
       quoteV2AtSize: deepPool(0.0076),
       v3Bids: [],
     });
@@ -151,13 +151,13 @@ describe("opening health, exposure and reason codes", () => {
   it("shares slippage capacity across every open loan in the market", () => {
     const thin = makeAmmCurve(0.0076, 2_000);
     const base = {
-      marketKey: "sauce" as const,
-      collateralSymbol: "SAUCE",
+      marketKey: "orca" as const,
+      collateralSymbol: "ORCA",
       collateralAmount: 20_000,
       requestedUsdc: 100,
       oraclePriceUsd: 0.0076,
       marketPaused: false,
-      risk: SAUCE_RISK,
+      risk: ORCA_RISK,
       quoteV2AtSize: thin,
       v3Bids: [],
     };
@@ -169,13 +169,13 @@ describe("opening health, exposure and reason codes", () => {
 
   it("says the collateral is too small when that is the real reason", () => {
     const d = evaluateLoanRequest({
-      marketKey: "sauce",
-      collateralSymbol: "SAUCE",
+      marketKey: "orca",
+      collateralSymbol: "ORCA",
       collateralAmount: 250,
       requestedUsdc: 500,
       oraclePriceUsd: 0.0076,
       marketPaused: false,
-      risk: SAUCE_RISK,
+      risk: ORCA_RISK,
       quoteV2AtSize: deepPool(0.0076),
       v3Bids: [],
     });
@@ -187,7 +187,7 @@ describe("opening health, exposure and reason codes", () => {
       { action: "CHUNKED_LIQUIDATION", chunkCount: 3 },
       {
         loanId: 9,
-        symbol: "SAUCE",
+        symbol: "ORCA",
         health: 0.95,
         warningHealth: 1.15,
         collateralAmount: 120_000,
@@ -207,7 +207,7 @@ describe("opening health, exposure and reason codes", () => {
 describe("safe default when the model is unavailable", () => {
   const base = {
     loanId: 11,
-    symbol: "SAUCE",
+    symbol: "ORCA",
     health: 0.69,
     warningHealth: 1.15,
     collateralAmount: 50_000,

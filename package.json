@@ -2,7 +2,7 @@
   "name": "ko-rema",
   "version": "1.0.0",
   "private": true,
-  "description": "Ko-Rema — Autonomous exit-priced lending protocol on Hedera with SaucerSwap V2/V3 liquidity underwriting, HCS audit trails, and ENSv2 live risk records.",
+  "description": "Ko-Rema \u2014 Autonomous exit-priced lending protocol on Hedera with SaucerSwap V2/V3 liquidity underwriting, HCS audit trails, and ENSv2 live risk records.",
   "workspaces": [
     "shared",
     "contracts",
@@ -10,8 +10,8 @@
     "web"
   ],
   "scripts": {
-    "verify": "npx tsx scripts/find-by-name.ts",
-    "credit": "npx tsx scripts/read-credit.ts",
+    "verify": "npx tsx scripts/verify-solana.mts",
+    "credit": "npx tsx scripts/credit-solana.mts",
     "build:shared": "npm --workspace=shared run build",
     "compile:contracts": "npm --workspace=contracts run compile",
     "test:contracts": "npm --workspace=contracts run test",
@@ -23,7 +23,9 @@
     "test": "npm run test:contracts && npm run test:agent",
     "build": "npm run build:shared && npm run compile:contracts && npm run build:agent && npm run build:web",
     "build:program": "anchor build && node scripts/sync-idl.mjs",
-    "test:program": "anchor test"
+    "test:program": "anchor test",
+    "e2e:solana": "npx tsx scripts/e2e-solana.mts",
+    "setup:solana": "npx tsx scripts/setup-solana.ts"
   },
   "engines": {
     "node": ">=20.0.0"

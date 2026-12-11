@@ -7,48 +7,23 @@ services:
     startCommand: node agent/dist/index.js
     healthCheckPath: /health
     envVars:
-      - key: HEDERA_NETWORK
-        value: testnet
-      - key: HEDERA_RPC_URL
-        value: https://testnet.hashio.io/api
-      - key: HEDERA_MIRROR_URL
-        value: https://testnet.mirrornode.hedera.com
-      - key: HEDERA_ACCOUNT_ID
+      # Loans on devnet; prices and quotes from mainnet, read only.
+      # Program ID, mints and market accounts come from deployments/devnet.json.
+      - key: SOLANA_CLUSTER
+        value: devnet
+      - key: SOLANA_RPC_URL
         sync: false
-      - key: HEDERA_PRIVATE_KEY
+      - key: SOLANA_MAINNET_RPC_URL
         sync: false
-      - key: LOANBOOK_ADDRESS
-        value: "0xb63C3a8103E3a28bc74E030868b440Ffc3328Df7"
-      - key: USDC_EVM_ADDRESS
-        value: "0x3825CdF0F79003623759990bcA65E2dB7629712D"
-      - key: HBARX_EVM_ADDRESS
-        value: "0x4FA25224F093D1887B029b6866f06CBE1226A459"
-      - key: WHBAR_EVM_ADDRESS
-        value: "0x51e199bd2dE47E43411fE367c3D8C55482154D1e"
-      - key: SAUCE_EVM_ADDRESS
-        value: "0x5B8A32d2CDBD6fd91b0bb35FDC62A530f2830144"
-      - key: MOCK_ORACLE_ADDRESS
-        value: "0x0f7E50a59FF4DCEA4939e56852AAb6B61a26474C"
-      - key: HCS_TOPIC_AGENT
-        value: "0.0.11742470"
-      - key: HCS_TOPIC_HBARX
-        value: "0.0.11742471"
-      - key: HCS_TOPIC_HBAR
-        value: "0.0.11742472"
-      - key: HCS_TOPIC_SAUCE
-        value: "0.0.11742474"
-      - key: ENS_NETWORK
-        value: sepolia
-      - key: ENS_RPC_URL
-        value: https://sepolia.infura.io/v3/84842078b09946638c03157f83405213
-      - key: ENS_ROOT_DOMAIN
-        value: ko-rema.eth
-      - key: ENS_UNIVERSAL_RESOLVER_ADDRESS
-        value: "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe"
-      - key: ENS_PERMISSIONED_RESOLVER_ADDRESS
-        value: "0xFA186074fB0A05e89E812e87a9284aDb1ACA99E9"
-      - key: ENS_AGENT_PRIVATE_KEY
+      # Keypairs as JSON byte arrays (secrets)
+      - key: SOLANA_AGENT_KEYPAIR
         sync: false
+      - key: SOLANA_DEMO_KEYPAIR
+        sync: false
+      - key: AGENT_PUBLIC_URL
+        value: https://ko-rema-agent.onrender.com
+      - key: JUPITER_QUOTE_API
+        value: https://lite-api.jup.ag/swap/v1/quote
       - key: LLM_PROVIDER
         value: glm
       - key: GLM_API_KEY
@@ -59,3 +34,7 @@ services:
         value: https://api.z.ai/api/paas/v4/chat/completions
       - key: DEFENSE_POLL_MS
         value: "60000"
+      - key: X402_NETWORK
+        value: solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1
+      - key: X402_USDC_MINT
+        value: 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU

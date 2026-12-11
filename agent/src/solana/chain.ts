@@ -26,7 +26,9 @@ export function parseKeypair(raw: string): Keypair | null {
   if (!s) return null;
   try {
     if (s.startsWith("[")) return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(s)));
-    if (fs.existsSync(s)) return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(fs.readFileSync(s, "utf8"))));
+    // A file path: as given, or relative to the repo root (the agent runs from agent/).
+    const file = [s, path.resolve(process.cwd(), "..", s)].find((f) => fs.existsSync(f));
+    if (file) return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(fs.readFileSync(file, "utf8"))));
     return Keypair.fromSecretKey(bs58.decode(s));
   } catch {
     throw new Error("A Solana keypair in the environment could not be read (JSON array, base58, or a file path).");

@@ -93,7 +93,12 @@ export const CREDIT_TIER_NAMES = ["new", "good", "strong", "impaired"] as const;
 
 /** Solscan links, cluster-aware. */
 export function solscanUrl(kind: "tx" | "account" | "token", id: string, cluster: SolanaCluster | string = "devnet"): string {
-  const suffix = cluster === "mainnet-beta" || cluster === "mainnet" ? "" : `?cluster=${cluster === "localnet" ? "custom" : cluster}`;
+  const suffix =
+    cluster === "mainnet-beta" || cluster === "mainnet"
+      ? ""
+      : cluster === "localnet"
+        ? `?cluster=custom&customUrl=${encodeURIComponent("http://localhost:8899")}`
+        : `?cluster=${cluster}`;
   return `https://solscan.io/${kind}/${id}${suffix}`;
 }
 

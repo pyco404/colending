@@ -21,7 +21,7 @@ const DEFAULT_RISK = {
 };
 
 const BEARISH_TELEMETRY = {
-  orderbookId: "HBARX-USDC",
+  orderbookId: "JITOSOL-USDC",
   bidDepthUsdc: 1200,
   askDepthUsdc: 4800,
   bidAskSkew: -0.6,
@@ -33,8 +33,8 @@ const BEARISH_TELEMETRY = {
 describe("Ko-Rema AI Strategy Agent + Deterministic Safety Guardrail", () => {
   it("allows AI agent to proactively tighten LTV & downsize within safe bounds on negative orderbook skew", () => {
     const det = evaluateLoanRequest({
-      marketKey: "hbarx",
-      collateralSymbol: "HBARX",
+      marketKey: "jitosol",
+      collateralSymbol: "jitoSOL",
       collateralAmount: 2000,
       requestedUsdc: 120,
       oraclePriceUsd: 0.118,
@@ -72,8 +72,8 @@ describe("Ko-Rema AI Strategy Agent + Deterministic Safety Guardrail", () => {
 
   it("clamps unsafe AI proposal that tries to exceed deterministic LTV or liquidation capacity", () => {
     const det = evaluateLoanRequest({
-      marketKey: "hbarx",
-      collateralSymbol: "HBARX",
+      marketKey: "jitosol",
+      collateralSymbol: "jitoSOL",
       collateralAmount: 2000,
       requestedUsdc: 140,
       oraclePriceUsd: 0.118,
@@ -107,11 +107,11 @@ describe("Ko-Rema AI Strategy Agent + Deterministic Safety Guardrail", () => {
     expect(verified.proposedApprovedUsdc).toBeLessThanOrEqual(det.maxLoanUsdc);
   });
 
-  it("blocks July 11, 2026 Bonzo-style SAUCE 1e30 oracle exploit even if AI erroneously tries to approve", () => {
-    // 250 SAUCE (~$3 real exit liquidity) with oracle spiked to 1e22 USD per SAUCE (1e30 E8)
+  it("blocks July 11, 2026 Bonzo-style ORCA 1e30 oracle exploit even if AI erroneously tries to approve", () => {
+    // 250 ORCA (~$3 real exit liquidity) with oracle spiked to 1e22 USD per ORCA (1e30 E8)
     const det = evaluateLoanRequest({
-      marketKey: "sauce",
-      collateralSymbol: "SAUCE",
+      marketKey: "orca",
+      collateralSymbol: "ORCA",
       collateralAmount: 250,
       requestedUsdc: 500,
       oraclePriceUsd: 1e22,
