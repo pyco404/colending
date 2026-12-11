@@ -51,6 +51,7 @@ pub mod ko_rema {
         config.agent = agent;
         config.usdc_mint = ctx.accounts.usdc_mint.key();
         config.usdc_vault = ctx.accounts.usdc_vault.key();
+        config.demo_authority = ctx.accounts.admin.key();
         config.total_lent_usdc = 0;
         config.available_liquidity = 0;
         config.next_loan_id = 1;
@@ -70,6 +71,14 @@ pub mod ko_rema {
         let config = &mut ctx.accounts.config;
         emit!(AgentChanged { previous: config.agent, next: agent });
         config.agent = agent;
+        Ok(())
+    }
+
+    /// Devnet only: the key the demo server uses for the faucet and the attack replay feed.
+    /// It is neither the agent nor the admin, and it cannot approve, pause or change the rulebook.
+    pub fn set_demo_authority(ctx: Context<AdminOnly>, demo_authority: Pubkey) -> Result<()> {
+        require!(demo_authority != ctx.accounts.config.agent, KoRemaError::AgentCannotOwnPolicy);
+        ctx.accounts.config.demo_authority = demo_authority;
         Ok(())
     }
 
@@ -131,7 +140,7 @@ pub mod ko_rema {
 
     /// Testnet only stand in for the feed Bonzo trusted: the replay writes a fake price here.
     /// The agent reads it only for a few minutes after it is written.
-    pub fn set_replay_price(ctx: Context<ConfigureMarket>, price_e8: u64) -> Result<()> {
+    pub fn set_replay_price(ctx: Context<SetReplayPrice>, price_e8: u64) -> Result<()> {
         let m = &mut ctx.accounts.market;
         m.replay_price_e8 = price_e8;
         m.replay_set_at = Clock::get()?.unix_timestamp;
@@ -635,6 +644,8 @@ pub struct Config {
     pub agent: Pubkey,
     pub usdc_mint: Pubkey,
     pub usdc_vault: Pubkey,
+    /// Devnet demo key: faucet and attack replay feed only.
+    pub demo_authority: Pubkey,
     pub total_lent_usdc: u64,
     pub available_liquidity: u64,
     pub next_loan_id: u64,
@@ -887,6 +898,19 @@ pub struct InitMarket<'info> {
 pub struct ConfigureMarket<'info> {
     pub admin: Signer<'info>,
     #[account(seeds = [SEED_CONFIG], bump = config.bump, has_one = admin @ KoRemaError::Unauthorized)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(mut, seeds = [SEED_MARKET, market.mint.as_ref()], bump = market.bump)]
+    pub market: Box<Account<'info, Market>>,
+}
+
+#[derive(Accounts)]
+pub struct SetReplayPrice<'info> {
+    pub signer: Signer<'info>,
+    #[account(
+        seeds = [SEED_CONFIG],
+        bump = config.bump,
+        constraint = signer.key() == config.admin || signer.key() == config.demo_authority @ KoRemaError::Unauthorized
+    )]
     pub config: Box<Account<'info, Config>>,
     #[account(mut, seeds = [SEED_MARKET, market.mint.as_ref()], bump = market.bump)]
     pub market: Box<Account<'info, Market>>,

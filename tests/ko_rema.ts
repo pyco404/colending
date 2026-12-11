@@ -379,11 +379,17 @@ describe("ko_rema", () => {
     expect(cfg.totalLentUsdc.toNumber()).to.eq(0);
   });
 
-  it("the replay feed price is admin-only", async () => {
-    await program.methods.setReplayPrice(new BN(1_000_000 * 1e8)).accountsPartial({ admin: admin.publicKey, config, market }).rpc();
+  it("the replay feed price is written only by the admin or the demo key, never the agent", async () => {
+    const demo = stranger;
+    await program.methods.setDemoAuthority(demo.publicKey).accountsPartial({ admin: admin.publicKey, config }).rpc();
+    await expectError(
+      program.methods.setDemoAuthority(agent.publicKey).accountsPartial({ admin: admin.publicKey, config }).rpc(),
+      "AgentCannotOwnPolicy"
+    );
+    await program.methods.setReplayPrice(new BN(1_000_000 * 1e8)).accountsPartial({ signer: demo.publicKey, config, market }).signers([demo]).rpc();
     expect((await program.account.market.fetch(market)).replayPriceE8.toString()).to.eq(String(1_000_000 * 1e8));
     await expectError(
-      program.methods.setReplayPrice(new BN(1)).accountsPartial({ admin: agent.publicKey, config, market }).signers([agent]).rpc(),
+      program.methods.setReplayPrice(new BN(1)).accountsPartial({ signer: agent.publicKey, config, market }).signers([agent]).rpc(),
       "Unauthorized"
     );
   });
