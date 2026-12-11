@@ -48,7 +48,7 @@ export default function MarketsPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        code="DK—04"
+        code="CL—04"
         meta={`Read from ${CLUSTER_LABEL}`}
         title="Markets and"
         outline="agent identity"
@@ -60,7 +60,7 @@ export default function MarketsPage() {
         }
       >
         Read straight from Solana (each market&apos;s <span className="font-mono text-[13px]">Market</span>{" "}
-        account, a <span className="font-mono text-[13px]">PDA</span> of the Desk program). The agent
+        account, a <span className="font-mono text-[13px]">PDA</span> of the Colending program). The agent
         writes each market&apos;s status and exposure cap itself; the rulebook is out of its reach.
       </PageHeader>
 
@@ -108,7 +108,7 @@ export default function MarketsPage() {
 
       {error && (
         <Notice tone="warn" title="Agent not reachable">
-          Live Jupiter depth comes from the Desk agent. Details: {error}
+          Live Jupiter depth comes from the Colending agent. Details: {error}
         </Notice>
       )}
 

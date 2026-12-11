@@ -191,7 +191,7 @@ export class DemoActions {
           if (r.outcome === "approved") track.message = "The agent approved the replayed attack; the demo did not sign it.";
         })
         .catch((err) => {
-          console.error("[ko-rema/replay] agent decision failed:", err);
+          console.error("[colending/replay] agent decision failed:", err);
           track.stage = "failed";
           track.message = "The agent could not answer just now. Please try again in a minute.";
         })

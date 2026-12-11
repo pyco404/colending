@@ -4,9 +4,9 @@ import { PageHeader } from "@/components/ui";
 import { CopyBlock } from "./CopyBlock";
 
 export const metadata: Metadata = {
-  title: "Call Desk from your agent",
+  title: "Call Colending from your agent",
   description:
-    "Four ways for software to ask Desk what collateral is really worth and whether it would lend: free REST, x402 pay per answer, its on-chain decision log and its agent card.",
+    "Four ways for software to ask Colending what collateral is really worth and whether it would lend: free REST, x402 pay per answer, its on-chain decision log and its agent card.",
 };
 
 const API = process.env.NEXT_PUBLIC_AGENT_API_URL || "<AGENT_URL>";
@@ -49,10 +49,10 @@ for (const s of await rpc.getSignaturesForAddress(agent, { limit: 20 })) {
 
 const AGENT_SNIPPET = `// npm i @solana/web3.js @coral-xyz/anchor
 import { PublicKey } from "@solana/web3.js";
-// program: an Anchor Program built from the Desk IDL (shared/src/idl.ts in the repo)
+// program: an Anchor Program built from the Colending IDL (shared/src/idl.ts in the repo)
 const card = await (await fetch("${API}/agent")).json();
 // card.agent     -> the agent's public key
-// card.programId -> the Desk program it signs for
+// card.programId -> the Colending program it signs for
 // card.endpoints -> quote, borrow, markets, logs, policy, credit, x402
 
 // Check the key both ways: the program's config account names the one
@@ -63,7 +63,7 @@ console.log(onChain.agent.toBase58() === card.agent);`;
 
 const PRICES = [
   { path: "/x402/assess", price: "0.0025 USDC", what: "What the collateral is really worth: oracle price, the real Jupiter exit for your size, divergence, manipulation flag and the cost to fake the price." },
-  { path: "/x402/quote", price: "0.005 USDC", what: "Would Desk lend this: approve, downsize or reject, the max USDC and the reason." },
+  { path: "/x402/quote", price: "0.005 USDC", what: "Would Colending lend this: approve, downsize or reject, the max USDC and the reason." },
 ];
 
 function Way({
@@ -103,8 +103,8 @@ function Way({
 export default function DevelopersPage() {
   return (
     <div className="space-y-8">
-      <PageHeader code="DK—07" meta="For developers and agents" title="Call Desk" outline="from your agent">
-        Your bot can ask Desk the same two questions a borrower asks. What is this collateral really
+      <PageHeader code="CL—07" meta="For developers and agents" title="Call Colending" outline="from your agent">
+        Your bot can ask Colending the same two questions a borrower asks. What is this collateral really
         worth, and would you lend against it? Pick the door that fits your agent.
       </PageHeader>
 

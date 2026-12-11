@@ -10,9 +10,9 @@ import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 
 export const metadata: Metadata = {
-  title: "Desk — Autonomous Exit-Priced Lending on Solana",
+  title: "Colending — Autonomous Exit-Priced Lending on Solana",
   description:
-    "An oracle can lie, a market cannot. Desk lends USDC against real Jupiter exit liquidity, with an on-chain memo for every decision and live risk accounts on Solana.",
+    "An oracle can lie, a market cannot. Colending lends USDC against real Jupiter exit liquidity, with an on-chain memo for every decision and live risk accounts on Solana.",
 };
 
 export const viewport: Viewport = {

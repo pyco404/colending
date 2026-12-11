@@ -65,7 +65,7 @@ export function ExitSheet({ className = "" }: { className?: string }) {
       viewBox="0 0 600 810"
       className={className}
       role="img"
-      aria-label="Drafting sheet: an oracle price struck through in red, the rule value = min(oracle, exit), and coins travelling to an open exit door guarded by the Desk agent."
+      aria-label="Drafting sheet: an oracle price struck through in red, the rule value = min(oracle, exit), and coins travelling to an open exit door guarded by the Colending agent."
     >
       <defs>
         <pattern id="ks-grid-s" width="12" height="12" patternUnits="userSpaceOnUse">

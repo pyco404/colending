@@ -27,7 +27,7 @@ const DEFAULT_RISK = {
   minLoanUsdc: 5,
 };
 
-describe("Ko-Rema Deterministic Valuation Engine", () => {
+describe("Colending Deterministic Valuation Engine", () => {
   it("walks V3 order book bids from highest price downward", () => {
     const bids: OrderbookLevel[] = [
       { priceUsd: 0.095, sizeTokens: 500 },

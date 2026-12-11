@@ -80,8 +80,8 @@ export default function PositionsPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        code="DK—03"
-        meta="Read from the Desk program"
+        code="CL—03"
+        meta="Read from the Colending program"
         title="Open"
         outline="positions"
         action={<RefreshButton onClick={load} loading={loading} />}

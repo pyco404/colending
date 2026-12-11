@@ -145,11 +145,11 @@ export class ScenarioLab {
           account: def.account,
           timestamp: result.ranAt,
           payload: { scenario: kind, simulated: true, action: result.koRema.action, model: result.koRema.model, naive: result.naive.action },
-          rationale: `Simulation "${sc.title}": Ko-Rema ${result.koRema.action}. ${result.koRema.reasoning}`.slice(0, 900),
+          rationale: `Simulation "${sc.title}": Colending ${result.koRema.action}. ${result.koRema.reasoning}`.slice(0, 900),
         });
         result.decisionSignature = msg.signature;
       } catch (err) {
-        console.error("[ko-rema/scenario] decision memo failed:", err);
+        console.error("[colending/scenario] decision memo failed:", err);
       }
     }
     this.lastRun.set(kind, { at: Date.now(), result });
@@ -221,7 +221,7 @@ export class ScenarioLab {
     ];
     if (attackCost !== undefined) {
       evidence.push(
-        `Faking ORCA up ${live.attackCost!.targetRisePct}% on the Solana pools, Gate and MEXC takes ${live.attackCost!.isLowerBound ? "at least " : "about "}${usd(attackCost)} of buying right now, so Ko-Rema keeps total ORCA lending under ${usd(attackCost * (this.config.risk.attackCostSafetyFactor ?? 0.5))}.`
+        `Faking ORCA up ${live.attackCost!.targetRisePct}% on the Solana pools, Gate and MEXC takes ${live.attackCost!.isLowerBound ? "at least " : "about "}${usd(attackCost)} of buying right now, so Colending keeps total ORCA lending under ${usd(attackCost * (this.config.risk.attackCostSafetyFactor ?? 0.5))}.`
       );
     }
     if (openDebt) evidence.push(`Already lent against ORCA: ${usd(openDebt)}.`);

@@ -111,7 +111,7 @@ export class DefenseLoop {
       try {
         state = await this.marketData.loadMarketState(key);
       } catch (err) {
-        console.error(`[ko-rema/loop2] ${key} market data unavailable this cycle:`, err);
+        console.error(`[colending/loop2] ${key} market data unavailable this cycle:`, err);
         continue;
       }
       report.marketsChecked.push(state.snapshot);
@@ -162,11 +162,11 @@ export class DefenseLoop {
       }
 
       await this.syncExposureCap(key, state, report).catch((err) =>
-        console.error(`[ko-rema/loop2] exposure cap update failed for ${key}:`, err)
+        console.error(`[colending/loop2] exposure cap update failed for ${key}:`, err)
       );
     }
 
-    await this.trackOutcomes().catch((err) => console.error("[ko-rema/loop2] outcome tracking failed:", err));
+    await this.trackOutcomes().catch((err) => console.error("[colending/loop2] outcome tracking failed:", err));
 
     if (writable) {
       const activeLoans = await this.accounts.fetchActiveLoans();
@@ -174,7 +174,7 @@ export class DefenseLoop {
         try {
           await this.defendLoan(loan, report);
         } catch (err) {
-          console.error(`[ko-rema/loop2] Defense failed for loan #${loan.loanId}:`, err);
+          console.error(`[colending/loop2] Defense failed for loan #${loan.loanId}:`, err);
         }
       }
     }
@@ -236,7 +236,7 @@ export class DefenseLoop {
       if (loan.status === "REPAID" || loan.status === "LIQUIDATED") {
         await this.accounts
           .refreshCreditTier(loan.borrower, loan.loanId)
-          .catch((err) => console.error(`[ko-rema/loop2] credit update for loan #${loan.loanId} failed:`, err));
+          .catch((err) => console.error(`[colending/loop2] credit update for loan #${loan.loanId} failed:`, err));
       }
     }
     this.statusPrimed = true;
@@ -468,7 +468,7 @@ export class DefenseLoop {
         await this.runCycle();
         this.lastCycleAt = Date.now();
       } catch (err) {
-        console.error("[ko-rema/loop2] Defense cycle error:", err);
+        console.error("[colending/loop2] Defense cycle error:", err);
       } finally {
         this.running = false;
       }

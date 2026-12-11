@@ -1,5 +1,5 @@
 /**
- * Ko-Rema's rulebook, stored in the program's Policy account (PDA seed "policy").
+ * Colending's rulebook, stored in the program's Policy account (PDA seed "policy").
  *
  * The Policy account's authority is the admin wallet. The agent key can read these numbers but
  * the program refuses any change it signs, so the agent's limits are set by the humans who hold the
@@ -60,9 +60,9 @@ export const DEFAULT_POLICY_VALUES: Record<PolicyNumberKey, number> = {
   perLoanCapUsdc: 500,
 };
 
-export const DEFAULT_POLICY_TEXT = `# Ko-Rema rulebook
+export const DEFAULT_POLICY_TEXT = `# Colending rulebook
 
-These limits bind the Ko-Rema lending agent. They live in the program's Policy account, whose authority is the admin wallet. The program refuses any change signed by the agent's key. The agent applies them before it signs anything; on chain, the program itself enforces the per loan cap, that a loan never exceeds what was asked, the market exposure cap and available liquidity.
+These limits bind the Colending lending agent. They live in the program's Policy account, whose authority is the admin wallet. The program refuses any change signed by the agent's key. The agent applies them before it signs anything; on chain, the program itself enforces the per loan cap, that a loan never exceeds what was asked, the market exposure cap and available liquidity.
 
 - maxDivergenceBps (1500): if the oracle price and the real Jupiter sell quote differ by more than 15%, the agent refuses new loans and pauses the market.
 - maxSlippageBps (300): the agent never sells collateral for more than 3% below the quote it just read.

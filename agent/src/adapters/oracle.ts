@@ -138,7 +138,7 @@ export class OracleAdapter {
     const res = await fetch(url, {
       ...init,
       signal: AbortSignal.timeout(8_000),
-      headers: { accept: "application/json", "user-agent": "ko-rema-agent/1.0", ...(init?.headers ?? {}) },
+      headers: { accept: "application/json", "user-agent": "colending-agent/1.0", ...(init?.headers ?? {}) },
     });
     if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
     return (await res.json()) as T;

@@ -88,7 +88,7 @@ export class UnderwritingLoop {
           loansLiquidated: c.loansLiquidated,
         };
       } catch (err) {
-        console.error("[ko-rema/loop1] borrower credit unavailable:", err);
+        console.error("[colending/loop1] borrower credit unavailable:", err);
       }
     }
 

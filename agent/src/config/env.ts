@@ -102,7 +102,7 @@ export function loadDeployment(cluster: SolanaCluster): KoRemaDeployment | null 
 export function loadConfig(): AgentConfig {
   const cluster = parseCluster(process.env.SOLANA_CLUSTER);
   if (cluster === "mainnet-beta") {
-    throw new Error("Ko-Rema runs on devnet or localnet only. Mainnet is read for prices, never written.");
+    throw new Error("Colending runs on devnet or localnet only. Mainnet is read for prices, never written.");
   }
   const dep = loadDeployment(cluster);
   const programId = process.env.KO_REMA_PROGRAM_ID || dep?.programId || KO_REMA_PROGRAM_ID.toBase58();

@@ -51,15 +51,15 @@ async function main() {
       maxDivergenceBps: p.maxDivergenceBps,
     });
   };
-  await applyPolicy().catch((err) => console.error("[ko-rema] rulebook read failed, using defaults:", err));
-  setInterval(() => applyPolicy().catch((err) => console.error("[ko-rema] rulebook refresh failed:", err)), 60_000);
+  await applyPolicy().catch((err) => console.error("[colending] rulebook read failed, using defaults:", err));
+  setInterval(() => applyPolicy().catch((err) => console.error("[colending] rulebook refresh failed:", err)), 60_000);
 
   const scenarioLab = new ScenarioLab(config, marketData, strategyAgent, chain, () => defenseLoop.holdPolicy());
 
   // Warm the market caches (quotes, attack cost) so the first visitor does not wait.
   void (async () => {
     for (const k of MARKET_KEYS) {
-      await marketData.loadMarketState(k).catch((err) => console.error(`[ko-rema] warmup ${k} failed:`, err));
+      await marketData.loadMarketState(k).catch((err) => console.error(`[colending] warmup ${k} failed:`, err));
     }
   })();
 
@@ -98,12 +98,12 @@ async function main() {
 
   app.listen(config.apiPort, () => {
     console.log(
-      `[ko-rema] agent ${chain.agentPublicKey()?.toBase58() ?? "(read only)"} listening on http://localhost:${config.apiPort} (${config.cluster}, program ${config.programId})`
+      `[colending] agent ${chain.agentPublicKey()?.toBase58() ?? "(read only)"} listening on http://localhost:${config.apiPort} (${config.cluster}, program ${config.programId})`
     );
   });
 }
 
 main().catch((err) => {
-  console.error("[ko-rema] Fatal startup error:", err);
+  console.error("[colending] Fatal startup error:", err);
   process.exit(1);
 });

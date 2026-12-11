@@ -1,5 +1,5 @@
 /**
- * Turns an incoming HCS-10 message into a Ko-Rema request.
+ * Turns an incoming HCS-10 message into a Colending request.
  * Accepts JSON ({"op":"quote","market":"sauce","collateral":50000,"usdc":200})
  * or plain English ("what is 50000 SAUCE really worth?"). No LLM involved.
  */
@@ -150,7 +150,7 @@ export function parseRequest(raw: string): ParsedRequest {
 }
 
 export const HELP_TEXT =
-  "I am Ko-Rema. I lend USDC on Hedera against HBARX, HBAR and SAUCE at what the collateral would really sell for. Ask me:\n" +
+  "I am Colending. I lend USDC on Hedera against HBARX, HBAR and SAUCE at what the collateral would really sell for. Ask me:\n" +
   '1. What collateral is really worth: "what is 50000 SAUCE really worth?" or {"op":"assess","market":"sauce","collateral":50000}\n' +
   '2. Whether a price move is real: "is the HBARX price real?"\n' +
   '3. A loan quote: "borrow 60 USDC against 2000 HBAR" or {"op":"quote","market":"hbar","collateral":2000,"usdc":60}\n' +

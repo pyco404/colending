@@ -355,7 +355,7 @@ export function clampDefenseDecision(
 }
 
 /**
- * Autonomous AI Strategy Brain for Ko-Rema.
+ * Autonomous AI Strategy Brain for Colending.
  * Synthesizes live Jupiter depth, exchange order book skew/spread/trade velocity,
  * oracle-vs-exit drift, and active portfolio exposure to decide lending & defense strategy
  * inside the deterministic safety envelope.
@@ -415,7 +415,7 @@ export class StrategyAgent {
           return { text: await this.anthropic.complete(prompt, schema), model: `anthropic:${this.anthropic.model}` };
         } catch (err) {
           errors.push(err);
-          console.error("[ko-rema/strategy] Claude unavailable:", err instanceof Error ? err.message : err);
+          console.error("[colending/strategy] Claude unavailable:", err instanceof Error ? err.message : err);
         }
       }
       if (this.legacyConfigured()) {
@@ -454,7 +454,7 @@ export class StrategyAgent {
       modelUsed = answer.model;
       parsed = this.parseJsonOutput(answer.text);
     } catch (err) {
-      console.error("[ko-rema/strategy] LLM unavailable, fixed rules decide alone:", err);
+      console.error("[colending/strategy] LLM unavailable, fixed rules decide alone:", err);
       modelUsed = "rules-only (AI unavailable)";
       parsed = {
         strategyAction: ctx.deterministic.action === "REJECT" ? "REJECT" : "APPROVE",
@@ -479,7 +479,7 @@ export class StrategyAgent {
   async decideDefense(ctx: DefenseContext): Promise<DefenseDecision> {
     const prompt = JSON.stringify(
       {
-        role: "Ko-Rema defense agent on Solana",
+        role: "Colending defense agent on Solana",
         instruction:
           "An open loan's exit-based health is low. First judge the price move from the evidence: is it a MANUFACTURED_DUMP (someone pushed the Solana pools down to force liquidations while the wider market did not move), a REAL_MOVE (the market really fell), or UNSURE? Weigh the gap between the pools and the exchange prices, whether the exchange sources agree with each other, the orderbook skew, spread and recent trades, and the quote ladder. Then act. Health = (real Jupiter sell value x liquidation threshold) / debt. Below 1.0 you must liquidate (you choose the number of chunks: more chunks, less price impact, more time exposed) UNLESS guardrails.holdAllowed is true, in which case you may HOLD rather than sell into pools you judge manipulated; if you judge the move real, liquidate. Between 1.0 and the warning level you may HOLD or sell up to 50% early (PARTIAL_UNWIND). Return ONLY JSON matching outputSchema. In reasoning, only use numbers that appear in facts.",
         facts: ctx.facts,
@@ -515,7 +515,7 @@ export class StrategyAgent {
       modelUsed = answer.model;
       raw = JSON.parse(extractJson(answer.text));
     } catch (err) {
-      console.error("[ko-rema/defense-ai] LLM unavailable, fixed rules decide alone:", err);
+      console.error("[colending/defense-ai] LLM unavailable, fixed rules decide alone:", err);
       modelUsed = "rules-only (AI unavailable)";
     }
     return clampDefenseDecision(raw, ctx, modelUsed);
@@ -526,7 +526,7 @@ export class StrategyAgent {
     const t = ctx.telemetry;
     return JSON.stringify(
       {
-        role: "Ko-Rema Autonomous Solana DeFi Risk & Strategy Agent",
+        role: "Colending Autonomous Solana DeFi Risk & Strategy Agent",
         instruction:
           "Read the live Jupiter quotes, exchange order book skew/spread/trade velocity, oracle-vs-exit gap and the open book. Choose a lending decision strictly WITHIN the deterministic safety envelope. You MAY tighten LTV or downsize further if orderbook skew is negative, spread is wide, or book concentration is high. Do not do arithmetic in your reasoning: only quote numbers that appear in facts, and only state comparisons that facts state. Return ONLY valid JSON matching the outputSchema.",
         facts,
@@ -591,7 +591,7 @@ export class StrategyAgent {
                 {
                   role: "system",
                   content:
-                    "You are Ko-Rema, an autonomous DeFi credit & risk agent on Solana. Output strictly valid JSON matching outputSchema with no markdown fences.",
+                    "You are Colending, an autonomous DeFi credit & risk agent on Solana. Output strictly valid JSON matching outputSchema with no markdown fences.",
                 },
                 { role: "user", content: prompt },
               ],
@@ -665,7 +665,7 @@ export class StrategyAgent {
           {
             role: "system",
             content:
-              "You are Ko-Rema, an autonomous DeFi credit & risk agent on Solana. Output strictly valid JSON.",
+              "You are Colending, an autonomous DeFi credit & risk agent on Solana. Output strictly valid JSON.",
           },
           { role: "user", content: prompt },
         ],

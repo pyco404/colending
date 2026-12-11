@@ -1,7 +1,7 @@
 /**
- * Ko-Rema HCS-10 (OpenConvAI) listener.
+ * Colending HCS-10 (OpenConvAI) listener.
  *
- * Any agent on Hedera can open a connection to Ko-Rema's inbound topic and ask it
+ * Any agent on Hedera can open a connection to Colending's inbound topic and ask it
  * what collateral is really worth, whether a price move is real, or for a loan quote.
  * Connection requests are accepted automatically; every message on a connection is
  * parsed (JSON or plain English) and answered on that connection topic.
@@ -377,7 +377,7 @@ export async function startHcs10Listener(
     noteError("bootstrap", err);
   }
   log.log(
-    `[hcs10] Ko-Rema listening on inbound topic ${opts.inboundTopicId} as ${opts.accountId} (${network}), ${connections.size} known connections`
+    `[hcs10] Colending listening on inbound topic ${opts.inboundTopicId} as ${opts.accountId} (${network}), ${connections.size} known connections`
   );
   schedule(500);
 

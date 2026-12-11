@@ -30,7 +30,7 @@ const BEARISH_TELEMETRY = {
   recentVolumeUsdc: 9500,
 };
 
-describe("Ko-Rema AI Strategy Agent + Deterministic Safety Guardrail", () => {
+describe("Colending AI Strategy Agent + Deterministic Safety Guardrail", () => {
   it("allows AI agent to proactively tighten LTV & downsize within safe bounds on negative orderbook skew", () => {
     const det = evaluateLoanRequest({
       marketKey: "jitosol",

@@ -79,7 +79,7 @@ export class MarketDataService {
       const targetRise = 10_000 / this.ltvCeilingBps(marketKey) - 1;
       return await this.attackCostService.getReport(marketKey, targetRise);
     } catch (err) {
-      console.error(`[ko-rema/attack-cost] ${marketKey} unavailable:`, err);
+      console.error(`[colending/attack-cost] ${marketKey} unavailable:`, err);
       return null;
     }
   }

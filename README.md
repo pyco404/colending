@@ -1,12 +1,12 @@
-# Desk
+# Colending
 
-Desk is a Solana port of Ko-Rema (github.com/0xNexuz/ko-rema), MIT licensed.
+Colending is a Solana port of Ko-Rema (github.com/0xNexuz/ko-rema), MIT licensed.
 
-> **Every lender reads a price as a fact. Desk treats it as a claim.**
+> **Every lender reads a price as a fact. Colending treats it as a claim.**
 
-**Bonzo attack, replayed live on Solana devnet:** a normal lender pays out $500 against 3 ORCA. Desk pays $0, refuses the loan and pauses ORCA, with its reason written on Solana in the same transaction.
+**Bonzo attack, replayed live on Solana devnet:** a normal lender pays out $500 against 3 ORCA. Colending pays $0, refuses the loan and pauses ORCA, with its reason written on Solana in the same transaction.
 
-Desk is an AI lending agent on Solana. You deposit SOL, jitoSOL, JUP or ORCA and borrow USDC. Before it lends, and while your loan is open, the agent asks one question every lender skips: **is this price real?** It checks Pyth and the exchanges, the real Jupiter sell quote for your exact size, and what it would cost someone to fake the price, then acts differently depending on the answer.
+Colending is an AI lending agent on Solana. You deposit SOL, jitoSOL, JUP or ORCA and borrow USDC. Before it lends, and while your loan is open, the agent asks one question every lender skips: **is this price real?** It checks Pyth and the exchanges, the real Jupiter sell quote for your exact size, and what it would cost someone to fake the price, then acts differently depending on the answer.
 
 Loans run on **devnet** with free test tokens. Every price and every sell quote comes from **mainnet**, read only, so the numbers are real.
 
@@ -17,9 +17,9 @@ Originally built on Hedera for [ETHGlobal Agentic Markets](https://ethglobal.com
 **Check it from your terminal, no keys needed** (after `npm install`):
 
 - `npm run verify` reads the program's accounts on devnet, checks that the agent's `/agent` key is the key the program trusts, asks the agent for a live quote and compares it with a Jupiter quote fetched on your machine, then lists the agent's latest decision memos straight from the RPC.
-- `npm run credit -- <wallet>` reads any borrower's credit account. Your credit follows your wallet: any lender can read it and price you from it, not only Desk.
+- `npm run credit -- <wallet>` reads any borrower's credit account. Your credit follows your wallet: any lender can read it and price you from it, not only Colending.
 
-![Desk home page](docs/images/hero.jpg)
+![Colending home page](docs/images/hero.jpg)
 
 ---
 
@@ -29,13 +29,13 @@ On July 11, 2026, Bonzo Lend, the largest lending app on Hedera, lost about **$9
 
 Bonzo's own contracts worked exactly as designed. The flaw was the question they asked: *"what does the price feed say this is worth?"*
 
-Desk asks a different question: *"if I had to sell this collateral right now, how much USDC would I really get?"* Nobody could have sold $3 of tokens for $9 million, so a lender that checks the exit would have refused the loan. We built that lender, then replayed the same attack against it on Solana devnet with ORCA as the thin market. It refused the loan, paused the market, and logged why.
+Colending asks a different question: *"if I had to sell this collateral right now, how much USDC would I really get?"* Nobody could have sold $3 of tokens for $9 million, so a lender that checks the exit would have refused the loan. We built that lender, then replayed the same attack against it on Solana devnet with ORCA as the thin market. It refused the loan, paused the market, and logged why.
 
 ---
 
 ## How it tells a real price from a fake one
 
-| What is happening | The evidence | A naive lender | Desk |
+| What is happening | The evidence | A naive lender | Colending |
 |---|---|---|---|
 | Fake oracle price (the Bonzo attack) | The oracle jumps, Jupiter and the exchanges don't | Lends against it, loses the loan | **Refuses and pauses the market** |
 | Pumped pool | Jupiter's route jumps, the exchanges don't | Lends against the pumped price | **Refuses and pauses the market** |

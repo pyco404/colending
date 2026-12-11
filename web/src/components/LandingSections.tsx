@@ -5,7 +5,7 @@ import { Reveal } from "@/lib/motion";
 import proofJson from "@/lib/e2e-proof.json";
 import { CLUSTER, explorer, PROGRAM_ID, shortKey } from "@/lib/onchain";
 
-const REPO = "https://github.com/pyco404/desksol";
+const REPO = "https://github.com/pyco404/colending";
 
 /** The last end-to-end run on devnet (scripts/e2e-solana.mts writes it). */
 interface E2eProof {
@@ -161,7 +161,7 @@ export function EnsSection() {
   return (
     <section className="space-y-6">
       <SectionHead kicker="Program accounts, doing real work" title="Run by accounts, not by a server">
-        Desk keeps who it is, what it may do and who it trusts in its program&apos;s accounts on Solana. The agent
+        Colending keeps who it is, what it may do and who it trusts in its program&apos;s accounts on Solana. The agent
         can only write the exact fields its job needs, and nothing on the rulebook.
       </SectionHead>
       <div className="grid gap-px border-[1.5px] border-ink bg-ink sm:grid-cols-2">
@@ -197,7 +197,7 @@ export function UseItSection() {
         <div className="label text-coin">For builders</div>
         <h2 className="mt-2 font-display text-4xl uppercase leading-none sm:text-5xl">Plug it into your own agent</h2>
         <p className="mt-3 max-w-[70ch] text-[15px] leading-relaxed text-paper/85">
-          A lending desk, a treasury bot or a vault can ask Desk before it trusts a price. Four ways in, all live today.
+          A lending desk, a treasury bot or a vault can ask Colending before it trusts a price. Four ways in, all live today.
         </p>
       </div>
       <div className="grid gap-px bg-paper/30 sm:grid-cols-2 lg:grid-cols-4">
@@ -221,7 +221,7 @@ export function UseItSection() {
           Copy the code <ArrowRight className="h-4 w-4" />
         </a>
         <Ext href={`${REPO}#run-it`} light>
-          Run your own Desk
+          Run your own Colending
         </Ext>
         <Ext href={REPO} light>
           Source on GitHub
@@ -236,7 +236,7 @@ const FAQ = [
   { q: "What does the AI actually decide?", a: "When lending, it sets the terms and can only make a loan smaller or safer. When a loan gets close to liquidation, it reads whether the drop is real or manufactured and chooses to hold, sell a little early, or sell in chunks. Fixed rules check every choice." },
   { q: "What if the AI is wrong or offline?", a: "The rulebook caps everything it proposes, and if the model does not answer, the safe default applies: lend only what the rules allow, and never sell into a crash the exchanges do not confirm." },
   { q: "Can the agent change its own limits?", a: "No. Its rulebook lives in the program's policy account, where the agent's key has no permission. Only the policy authority can change it, in a public transaction." },
-  { q: "Why would an attacker not just fake every price at once?", a: "Desk measures live what that would cost, across the Jupiter routes and the exchange order books, and keeps total lending in each market under half of it. Faking the price costs more than the loan is worth." },
+  { q: "Why would an attacker not just fake every price at once?", a: "Colending measures live what that would cost, across the Jupiter routes and the exchange order books, and keeps total lending in each market under half of it. Faking the price costs more than the loan is worth." },
 ];
 
 export function Faq() {

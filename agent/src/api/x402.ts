@@ -11,7 +11,7 @@ import { AgentConfig } from "../config/env.js";
 import { UserFacingError } from "./demoActions.js";
 
 /**
- * x402 pay per answer. Any agent (or script) can buy a Ko-Rema answer with one USDC
+ * x402 pay per answer. Any agent (or script) can buy a Colending answer with one USDC
  * micro payment on Solana, no account and no API key: the route answers 402 with the price,
  * the caller signs a USDC transfer to the agent's wallet, and a hosted facilitator verifies
  * and submits it. The answer is computed before settlement, so a caller is only charged when
@@ -53,7 +53,7 @@ export const X402_ROUTES = {
     path: "/x402/quote",
     priceUsdc: Number(process.env.X402_QUOTE_PRICE_USDC || 0.005),
     description:
-      "Would Ko-Rema lend this? APPROVE, DOWNSIZE_APPROVE or REJECT with the max USDC, health and the reason.",
+      "Would Colending lend this? APPROVE, DOWNSIZE_APPROVE or REJECT with the max USDC, health and the reason.",
     body: {
       market: "sol | jitosol | jup | orca",
       collateral: "number (token units)",
@@ -111,7 +111,7 @@ export function mountX402(app: express.Express, deps: X402Deps) {
 
   app.get("/x402", (_req, res) => {
     res.json({
-      service: "Ko-Rema lending agent",
+      service: "Colending lending agent",
       protocol: "x402 v2, scheme exact",
       network,
       asset: `USDC (${asset})`,
@@ -167,7 +167,7 @@ export function mountX402(app: express.Express, deps: X402Deps) {
           maxTimeoutSeconds: 120,
         });
       } catch (err) {
-        console.error("[ko-rema/x402] facilitator unavailable:", err);
+        console.error("[colending/x402] facilitator unavailable:", err);
         res.status(503).json({ error: PAUSED });
         return;
       }
@@ -201,7 +201,7 @@ export function mountX402(app: express.Express, deps: X402Deps) {
         }
         const verified = await resourceServer.verifyPayment(payload, match);
         if (!verified.isValid) {
-          console.warn("[ko-rema/x402] verify rejected:", verified.invalidReason, verified.invalidMessage);
+          console.warn("[colending/x402] verify rejected:", verified.invalidReason, verified.invalidMessage);
           await askForPayment("The payment was not accepted. Check the balance and sign a new one.");
           return;
         }
@@ -215,7 +215,7 @@ export function mountX402(app: express.Express, deps: X402Deps) {
             res.status(400).json({ error: err.message });
             return;
           }
-          console.error("[ko-rema/x402] answer failed, payment not settled:", err);
+          console.error("[colending/x402] answer failed, payment not settled:", err);
           res.status(503).json({ error: "The agent couldn't answer right now. You were not charged. Please try again shortly." });
           return;
         }
@@ -223,7 +223,7 @@ export function mountX402(app: express.Express, deps: X402Deps) {
         // 5. Settle on Solana, then hand back the answer and the receipt.
         const settled = await resourceServer.settlePayment(payload, match);
         if (!settled.success) {
-          console.warn("[ko-rema/x402] settle failed:", settled.errorReason, settled.errorMessage);
+          console.warn("[colending/x402] settle failed:", settled.errorReason, settled.errorMessage);
           await askForPayment("The payment could not be settled. You were not charged. Please sign a new one.");
           return;
         }
@@ -240,7 +240,7 @@ export function mountX402(app: express.Express, deps: X402Deps) {
           },
         });
       } catch (err) {
-        console.error("[ko-rema/x402] payment flow failed:", err);
+        console.error("[colending/x402] payment flow failed:", err);
         if (!res.headersSent) res.status(503).json({ error: PAUSED });
       }
     };

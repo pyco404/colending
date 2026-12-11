@@ -10,7 +10,7 @@ export const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5";
 export const ANTHROPIC_TIMEOUT_MS = 30_000;
 
 const SYSTEM_PROMPT =
-  "You are Ko-Rema, an autonomous DeFi credit & risk agent on Solana. Output strictly valid JSON matching outputSchema with no markdown fences.";
+  "You are Colending, an autonomous DeFi credit & risk agent on Solana. Output strictly valid JSON matching outputSchema with no markdown fences.";
 
 /** JSON schema of the underwriting answer (the prompt's outputSchema). */
 export const STRATEGY_OUTPUT_SCHEMA = {

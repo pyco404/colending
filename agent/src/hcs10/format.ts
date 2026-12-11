@@ -50,15 +50,15 @@ export function sentenceFor(req: ParsedRequest, result: unknown): string {
     const approved = num(r.approvedUsdc) ?? 0;
     const exitValue = r.collateralValueUsdc ?? r.exitQuote?.bestExitUsdc;
     if (r.manipulationFlagged || r.circuitBreakerTriggered) {
-      return `No loan: the ${sym} price looks manipulated right now (oracle and exit price ${pct(r.spotDivergenceBps)} apart), so Ko-Rema will not lend against it.`;
+      return `No loan: the ${sym} price looks manipulated right now (oracle and exit price ${pct(r.spotDivergenceBps)} apart), so Colending will not lend against it.`;
     }
     if (action === "REJECT" || approved <= 0) {
       return `No loan: ${amount(req.collateral)} ${sym} would only sell for about ${usd(exitValue)}, which does not cover ${usdcAmt(req.usdc)} (${r.reasonCode ?? "rejected"}).`;
     }
     if (action === "DOWNSIZE_APPROVE") {
-      return `Partly approved: Ko-Rema can lend ${usdcAmt(approved)} (not ${usdcAmt(req.usdc)}) against ${amount(req.collateral)} ${sym}, because it would really sell for about ${usd(exitValue)}.`;
+      return `Partly approved: Colending can lend ${usdcAmt(approved)} (not ${usdcAmt(req.usdc)}) against ${amount(req.collateral)} ${sym}, because it would really sell for about ${usd(exitValue)}.`;
     }
-    return `Approved: Ko-Rema can lend ${usdcAmt(approved)} against ${amount(req.collateral)} ${sym}, which would really sell for about ${usd(exitValue)}.`;
+    return `Approved: Colending can lend ${usdcAmt(approved)} against ${amount(req.collateral)} ${sym}, which would really sell for about ${usd(exitValue)}.`;
   }
   if (req.op === "assess") {
     const sym = req.market.toUpperCase();
@@ -88,7 +88,7 @@ export function sentenceFor(req: ParsedRequest, result: unknown): string {
       (m) =>
         `${m.symbol ?? m.key} ${usd(m.exitPriceUsd ?? m.oraclePriceUsd)} (${String(m.status ?? "").toLowerCase() || "live"}, max LTV ${pct(m.maxLtvBps)})`
     );
-    return `Ko-Rema lends USDC against ${parts.join(", ")}.`;
+    return `Colending lends USDC against ${parts.join(", ")}.`;
   }
   return "";
 }

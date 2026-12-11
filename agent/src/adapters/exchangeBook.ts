@@ -14,7 +14,7 @@ interface BookSource {
 }
 
 async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(8_000), headers: { accept: "application/json", "user-agent": "ko-rema-agent/1.0" } });
+  const res = await fetch(url, { signal: AbortSignal.timeout(8_000), headers: { accept: "application/json", "user-agent": "colending-agent/1.0" } });
   if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
   return (await res.json()) as T;
 }

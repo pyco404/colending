@@ -4,7 +4,7 @@ import { JupiterQuoteAdapter } from "./jupiter.js";
 /**
  * Cost to fake a collateral price.
  *
- * To steal from a lender with inflated collateral, an attacker has to raise BOTH prices Ko-Rema
+ * To steal from a lender with inflated collateral, an attacker has to raise BOTH prices Colending
  * looks at: the oracle (Pyth and the exchange order books) and the Solana pools Jupiter sells into.
  * This measures what that costs right now, from live data:
  * - Pools: real Jupiter buy quotes on mainnet, searching for the buy size that pushes the marginal
@@ -59,7 +59,7 @@ const BOOKS: Record<MarketKey, Array<{ venue: string; load: () => Promise<Book> 
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url, {
     signal: AbortSignal.timeout(10_000),
-    headers: { accept: "application/json", "user-agent": "ko-rema-agent/1.0" },
+    headers: { accept: "application/json", "user-agent": "colending-agent/1.0" },
   });
   if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
   return (await res.json()) as T;

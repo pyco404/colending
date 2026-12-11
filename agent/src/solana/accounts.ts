@@ -84,7 +84,7 @@ export function parseRpcMemoField(field: string | null | undefined): string[] {
 }
 
 /**
- * Everything Ko-Rema keeps on chain, read and (for the agent) written through the program:
+ * Everything Colending keeps on chain, read and (for the agent) written through the program:
  * markets, loans, borrower credit, the rulebook, and the decision memos.
  */
 export class KoRemaAccounts {
@@ -174,7 +174,7 @@ export class KoRemaAccounts {
 
   async fetchAllLoans(borrower?: string): Promise<OnChainLoan[]> {
     if (!this.isReadable()) {
-      throw new Error("The Ko-Rema program is not set up on this cluster. Run scripts/setup-solana.ts first.");
+      throw new Error("The Colending program is not set up on this cluster. Run scripts/setup-solana.ts first.");
     }
     const filters = borrower ? [{ memcmp: { offset: 8 + 8, bytes: new PublicKey(borrower).toBase58() } }] : [];
     const raw = await this.chain.program.account.loan.all(filters);

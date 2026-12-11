@@ -19,7 +19,7 @@ function sendError(res: express.Response, err: unknown, plain: string, status = 
     res.status(400).json({ error: err.message });
     return;
   }
-  console.error("[ko-rema/api]", plain, err);
+  console.error("[colending/api]", plain, err);
   res.status(status).json({ error: plain });
 }
 
@@ -55,7 +55,7 @@ export function createApiServer(deps: {
 
   app.get("/health", (_req, res) => {
     res.json({
-      service: "ko-rema-agent",
+      service: "colending-agent",
       commit: (process.env.RENDER_GIT_COMMIT || "local").slice(0, 7),
       cluster,
       programId: deps.config.programId,
@@ -129,7 +129,7 @@ export function createApiServer(deps: {
     try {
       const identity = await deps.accounts.readAgentIdentity(deps.strategyAgent.modelName());
       res.json({
-        name: "Ko-Rema",
+        name: "Colending",
         description: "AI lending agent: values collateral at min(oracle, real sell quote for the exact size) and refuses prices that are not real.",
         ...identity,
         explorer: identity.agent ? solscanUrl("account", identity.agent, cluster) : null,

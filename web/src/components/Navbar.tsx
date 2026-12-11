@@ -33,9 +33,9 @@ export function Navbar() {
     <header className="sticky top-0 z-40 border-b-[1.5px] border-ink bg-paper/95 backdrop-blur-sm">
       <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-3 px-4 py-3 sm:px-8">
         <div className="flex items-center gap-8">
-          <Link href="/" className="group flex items-end gap-3" aria-label="Desk home">
+          <Link href="/" className="group flex items-end gap-3" aria-label="Colending home">
             <span className="font-display text-[2rem] uppercase leading-[0.85] tracking-tight transition-colors group-hover:text-signal">
-              Desk
+              Colending
             </span>
             <span className="label hidden pb-0.5 text-ink/70 lg:block">
               Exit-priced

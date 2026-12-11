@@ -1,8 +1,8 @@
 {
-  "name": "ko-rema",
+  "name": "colending",
   "version": "1.0.0",
   "private": true,
-  "description": "Ko-Rema \u2014 Autonomous exit-priced lending protocol on Hedera with SaucerSwap V2/V3 liquidity underwriting, HCS audit trails, and ENSv2 live risk records.",
+  "description": "Colending \u2014 exit-priced lending agent on Solana. A Solana port of Ko-Rema.",
   "workspaces": [
     "shared",
     "contracts",

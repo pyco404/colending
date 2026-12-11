@@ -91,7 +91,7 @@ export function eventLine(log: LogEntry): { title: string; body: string; tone: "
       return { title: `Set the ${m} lending cap from the cost to fake its price`, body: why, tone: "ok" };
     case "SCENARIO_RUN": {
       const ko = (p.koRema || {}) as Record<string, unknown>;
-      return { title: `Lab test on ${m}: ${String(ko.action || "").toLowerCase()}`, body: why.replace(/^Simulation "[^"]*": (?:Ko-Rema|Desk) [^.]*\.\s*/, ""), tone: "warn" };
+      return { title: `Lab test on ${m}: ${String(ko.action || "").toLowerCase()}`, body: why.replace(/^Simulation "[^"]*": (?:Ko-Rema|Desk|Colending) [^.]*\.\s*/, ""), tone: "warn" };
     }
     default:
       return null;
