@@ -1,76 +1,42 @@
-import { HEDERA_MAINNET_CONTRACTS } from "@ko-rema/shared";
+import { MARKET_KEYS, MarketKey } from "@ko-rema/shared";
 import { loadConfig } from "./config/env.js";
-import { EnsV2Adapter } from "./adapters/ensv2.js";
-import { HcsPublisher } from "./adapters/hcs.js";
-import { MarketDataService } from "./adapters/marketData.js";
-import { MirrorNodeAdapter } from "./adapters/mirrorNode.js";
-import { OracleAdapter } from "./adapters/oracle.js";
-import { SaucerSwapV2Adapter } from "./adapters/saucerswapV2.js";
 import { AttackCostService } from "./adapters/attackCost.js";
-import { SaucerSwapV3Adapter } from "./adapters/saucerswapV3.js";
+import { ExchangeBookAdapter } from "./adapters/exchangeBook.js";
+import { JupiterQuoteAdapter } from "./adapters/jupiter.js";
+import { MarketDataService, REFERENCE_COLLATERAL } from "./adapters/marketData.js";
+import { OracleAdapter } from "./adapters/oracle.js";
+import { KoRemaPolicy } from "./adapters/policy.js";
 import { StrategyAgent } from "./adapters/strategyAgent.js";
 import { createApiServer } from "./api/server.js";
-import { ScenarioLab } from "./scenarios/scenarioLab.js";
-import { computeExitQuote } from "./math/valuation.js";
-import { KoRemaPolicy } from "./adapters/policy.js";
 import { DefenseLoop } from "./loops/defense.js";
-import { LoanStore } from "./loops/loanStore.js";
 import { UnderwritingLoop } from "./loops/underwrite.js";
-import { startHcs10FromEnv } from "./hcs10/index.js";
+import { computeExitQuote } from "./math/valuation.js";
+import { ScenarioLab } from "./scenarios/scenarioLab.js";
+import { KoRemaAccounts } from "./solana/accounts.js";
+import { Chain } from "./solana/chain.js";
 
 async function main() {
   const config = loadConfig();
-  const hederaChainId = config.hederaNetwork === "mainnet" ? 295 : 296;
-  const ensChainId = config.ensNetwork === "mainnet" ? 1 : 11155111;
+  const chain = new Chain(config);
+  const accounts = new KoRemaAccounts(config, chain);
 
-  const v2 = new SaucerSwapV2Adapter(
-    HEDERA_MAINNET_CONTRACTS.rpcUrl,
-    config.saucerSwapV2QuoterAddress,
-    295
-  );
-  const v3 = new SaucerSwapV3Adapter(HEDERA_MAINNET_CONTRACTS.saucerSwapV3OrderbookApi);
-  const oracle = new OracleAdapter(
-    config.hederaRpcUrl,
-    config.mockOracleAddress,
-    hederaChainId
-  );
-  const mirror = new MirrorNodeAdapter(config.hederaMirrorUrl);
-  const hcs = new HcsPublisher(
-    config.hederaNetwork,
-    config.hederaAccountId,
-    config.hederaPrivateKey
-  );
-  const ens = new EnsV2Adapter({
-    rpcUrl: config.ensRpcUrl,
-    chainId: ensChainId,
-    universalResolverAddress: config.ensUniversalResolverAddress,
-    permissionedResolverAddress: config.ensPermissionedResolverAddress,
-    creditResolverAddress: config.ensCreditResolverAddress,
-    agentPrivateKey: config.ensAgentPrivateKey,
-  });
+  const jupiter = new JupiterQuoteAdapter(config.jupiterQuoteApi);
+  const books = new ExchangeBookAdapter();
+  const oracle = new OracleAdapter(config.mainnetRpcUrl, accounts);
+  const attackCost = new AttackCostService(jupiter);
   const strategyAgent = new StrategyAgent(config);
-  const loanStore = new LoanStore(config);
-  const attackCost = new AttackCostService(v2);
-  const marketData = new MarketDataService(config, v2, v3, oracle, loanStore, attackCost);
+  const marketData = new MarketDataService(config, jupiter, books, oracle, accounts, attackCost);
 
-  const underwriteLoop = new UnderwritingLoop(
-    config,
-    marketData,
-    hcs,
-    ens,
-    strategyAgent,
-    loanStore
-  );
-  const defenseLoop = new DefenseLoop(config, marketData, hcs, ens, loanStore, strategyAgent);
-
-  underwriteLoop.start();
+  const underwriteLoop = new UnderwritingLoop(config, marketData, chain, accounts, strategyAgent);
+  const defenseLoop = new DefenseLoop(config, marketData, chain, accounts, strategyAgent);
   defenseLoop.start();
 
-  // The agent's rulebook lives on policy.ko-rema.eth, a name its own key cannot write.
-  // Re-read every minute: change a record and the agent's limits change, no redeploy.
+  // The agent's rulebook lives in the program's Policy account, which its own key cannot write.
+  // Re-read every minute: the admin changes a value and the agent's limits change, no redeploy.
   let currentPolicy: KoRemaPolicy | null = null;
   const applyPolicy = async () => {
-    const p = await ens.readPolicy();
+    if (!accounts.isReadable()) return;
+    const p = await accounts.readPolicy();
     currentPolicy = p;
     config.risk.maxDivergenceBps = p.maxDivergenceBps;
     config.risk.maxSlippageBps = p.maxSlippageBps;
@@ -78,9 +44,7 @@ async function main() {
     config.risk.minLtvBps = p.minLtvBps;
     config.risk.minOpeningHealth = p.minOpeningHealth;
     config.risk.attackCostSafetyFactor = p.attackCostSafetyFactor;
-    for (const m of Object.values(config.markets)) {
-      m.hardCapUsdc = config.hederaNetwork === "mainnet" ? Math.min(25, p.perLoanCapUsdc) : p.perLoanCapUsdc;
-    }
+    for (const m of Object.values(config.markets)) m.hardCapUsdc = p.perLoanCapUsdc;
     defenseLoop.setPolicyOverrides({
       maxHoldMinutes: p.maxHoldMinutes,
       holdMinCexHealth: p.holdMinCexHealth,
@@ -90,17 +54,18 @@ async function main() {
   await applyPolicy().catch((err) => console.error("[ko-rema] rulebook read failed, using defaults:", err));
   setInterval(() => applyPolicy().catch((err) => console.error("[ko-rema] rulebook refresh failed:", err)), 60_000);
 
-  const scenarioLab = new ScenarioLab(config, marketData, strategyAgent, hcs, () => defenseLoop.holdPolicy());
+  const scenarioLab = new ScenarioLab(config, marketData, strategyAgent, chain, () => defenseLoop.holdPolicy());
 
   // Warm the market caches (quotes, attack cost) so the first visitor does not wait.
-  for (const k of ["hbarx", "hbar", "sauce"] as const) {
-    marketData.loadMarketState(k).catch((err) => console.error(`[ko-rema] warmup ${k} failed:`, err));
-  }
+  void (async () => {
+    for (const k of MARKET_KEYS) {
+      await marketData.loadMarketState(k).catch((err) => console.error(`[ko-rema] warmup ${k} failed:`, err));
+    }
+  })();
 
   // "What is this really worth / is this price real?" Same evidence the lab uses, no model call.
-  // Shared by the HCS-10 brain and the paid x402 endpoint.
-  const assess = async (market: "hbarx" | "hbar" | "sauce", collateral?: number) => {
-    const size = collateral ?? (market === "sauce" ? 10_000 : 1_000);
+  const assess = async (market: MarketKey, collateral?: number) => {
+    const size = collateral ?? REFERENCE_COLLATERAL[market];
     const st = await marketData.loadMarketState(market, [size]);
     const exitQuote = computeExitQuote(st.quoteV2AtSize, st.v3Bids, size, st.v2RouteDescription);
     const spotDivergenceBps = st.snapshot.spotDivergenceBps;
@@ -120,12 +85,10 @@ async function main() {
 
   const app = createApiServer({
     config,
+    chain,
+    accounts,
     marketData,
-    hcs,
-    mirror,
-    ens,
     strategyAgent,
-    loanStore,
     underwriteLoop,
     defenseLoop,
     scenarioLab,
@@ -135,21 +98,9 @@ async function main() {
 
   app.listen(config.apiPort, () => {
     console.log(
-      `[ko-rema] Autonomous agent & API listening on http://localhost:${config.apiPort} (${config.hederaNetwork}, ENS: ${config.ensRootDomain})`
+      `[ko-rema] agent ${chain.agentPublicKey()?.toBase58() ?? "(read only)"} listening on http://localhost:${config.apiPort} (${config.cluster}, program ${config.programId})`
     );
   });
-
-  // HCS-10 (OpenConvAI): any Hedera agent can connect and ask Ko-Rema questions.
-  // Non-blocking and never throws, so the agent boots even without HCS10_* env.
-  void startHcs10FromEnv({
-    quote: (market, collateral, usdc) => underwriteLoop.quoteRequest(market, collateral, usdc),
-    markets: async () => {
-      const keys = ["hbarx", "hbar", "sauce"] as const;
-      const states = await Promise.allSettled(keys.map((k) => marketData.loadMarketState(k)));
-      return states.flatMap((s) => (s.status === "fulfilled" ? [s.value.snapshot] : []));
-    },
-    assess,
-  }).catch(() => undefined);
 }
 
 main().catch((err) => {

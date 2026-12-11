@@ -1,6 +1,6 @@
-export type HederaNetwork = "mainnet" | "testnet";
+export type SolanaCluster = "devnet" | "localnet" | "mainnet-beta";
 
-export type MarketKey = "hbarx" | "hbar" | "sauce";
+export type MarketKey = "sol" | "jitosol" | "jup" | "orca";
 
 export type MarketStatus = "active" | "tightened" | "paused";
 
@@ -15,109 +15,31 @@ export type AgentStrategyAction =
   | "CIRCUIT_BREAKER_PAUSE"
   | "REJECT";
 
-export type LoanStatus = "NONE" | "PENDING" | "ACTIVE" | "REPAID" | "LIQUIDATED" | "REJECTED";
+export type LoanStatus = "NONE" | "ACTIVE" | "REPAID" | "LIQUIDATED";
 
-/**
- * Converts a Hedera 0.0.<num> entity ID into its 20-byte long-zero EVM address.
- */
-export function entityIdToEvmAddress(entityId: string): `0x${string}` {
-  const parts = entityId.trim().split(".");
-  if (parts.length !== 3) {
-    throw new Error(`Invalid Hedera entity ID: ${entityId}`);
-  }
-  const shard = BigInt(parts[0]);
-  const realm = BigInt(parts[1]);
-  const num = BigInt(parts[2]);
-  const packed = (shard << 128n) | (realm << 64n) | num;
-  return `0x${packed.toString(16).padStart(40, "0")}`;
-}
-
-export const HEDERA_MAINNET_CONTRACTS = {
-  htsPrecompile: "0x0000000000000000000000000000000000000167" as const,
-  usdcTokenId: "0.0.456858",
-  usdcAddress: entityIdToEvmAddress("0.0.456858"),
-  usdcDecimals: 6,
-  whbarTokenId: "0.0.1456986",
-  whbarAddress: entityIdToEvmAddress("0.0.1456986"),
-  whbarDecimals: 8,
-  hbarxTokenId: "0.0.834116",
-  hbarxAddress: entityIdToEvmAddress("0.0.834116"),
-  hbarxDecimals: 8,
-  sauceTokenId: "0.0.731861",
-  sauceAddress: entityIdToEvmAddress("0.0.731861"),
-  sauceDecimals: 6,
-  saucerSwapV2QuoterId: "0.0.3949424",
-  saucerSwapV2QuoterAddress: entityIdToEvmAddress("0.0.3949424"),
-  saucerSwapV2RouterId: "0.0.3949434",
-  saucerSwapV2RouterAddress: entityIdToEvmAddress("0.0.3949434"),
-  saucerSwapV3OrderbookApi: "https://orderbook-api.saucerswap.finance",
-  mirrorNodeUrl: "https://mainnet-public.mirrornode.hedera.com",
-  rpcUrl: "https://mainnet.hashio.io/api",
-  chainId: 295,
-} as const;
-
-export const HEDERA_TESTNET_CONTRACTS = {
-  htsPrecompile: "0x0000000000000000000000000000000000000167" as const,
-  saucerSwapV3OrderbookApi: "https://testnet-orderbook-api.saucerswap.finance",
-  mirrorNodeUrl: "https://testnet.mirrornode.hedera.com",
-  rpcUrl: "https://testnet.hashio.io/api",
-  chainId: 296,
-} as const;
-
-/**
- * Canonical ENSv2 Sepolia testnet deployment addresses (Chain ID 11155111).
- */
-export const ENSV2_SEPOLIA_CONTRACTS = {
-  chainId: 11155111,
-  universalResolver: "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe" as const,
-  verifiableFactory: "0xDa70306C98E97eCe36F997a21368e53298572991" as const,
-  permissionedResolverImpl: "0x115eb53F0c60696633855F90b138178Fb40b2b2C" as const,
-  roleSetAddress: 1n,
-  roleSetText: 16n,
-} as const;
-
-export const ENS_MARKET_RECORD_KEYS = [
-  "loanbook",
-  "hcsTopic",
-  "haircut",
-  "maxLTV",
-  "capacity",
-  "status",
-] as const;
-
-export const ENS_AGENT_RECORD_KEYS = [
-  "hederaAccount",
-  "hcsTopic",
-  "loansUnderwritten",
-  "attacksBlocked",
-  "badDebtUsdc",
-  "strategyModel",
-] as const;
-
-/**
- * Real write time, stored on chain next to the market and agent records. The agent writes it in the
- * same multicall as any changed record, so readers show when the records last changed.
- */
-export const ENS_UPDATED_AT_KEY = "ko-rema.updatedAt" as const;
-
-export type EnsMarketRecordKey = (typeof ENS_MARKET_RECORD_KEYS)[number];
-export type EnsAgentRecordKey = (typeof ENS_AGENT_RECORD_KEYS)[number];
-
-export interface MarketEnsRecords {
-  ensName: string;
-  loanbook: string;
-  hcsTopic: string;
-  haircut: string;
-  maxLTV: string;
-  capacity: string;
+/** The market's on-chain account (Market PDA), as the app and the agent read it. */
+export interface MarketAccountRecord {
+  /** Market PDA address. */
+  account: string;
+  /** Collateral mint on the deployment cluster. */
+  mint: string;
   status: MarketStatus;
-  updatedAt?: string;
+  exposureUsdc: number;
+  /** Set by the agent from the live cost to fake the price; 0 = not set yet. */
+  exposureCapUsdc: number;
+  maxLoanCapUsdc: number;
+  liquidationThresholdBps: number;
+  loansOpened: number;
+  statusChangedAt: string | null;
 }
 
-export interface AgentEnsIdentity {
-  ensName: string;
-  hederaAccount: string;
-  hcsTopic: string;
+/** The agent's identity: a public key, the program it signs for, and its track record. */
+export interface AgentIdentity {
+  agent: string;
+  programId: string;
+  cluster: SolanaCluster;
+  /** Where any client can reach the agent. */
+  endpoint: string;
   loansUnderwritten: string;
   attacksBlocked: string;
   badDebtUsdc: string;
@@ -136,7 +58,7 @@ export interface OrderbookTelemetry {
 }
 
 export interface ExitQuoteBreakdown {
-  venue: "saucerswap_v2" | "saucerswap_v3" | "combined";
+  venue: "jupiter" | "orderbook" | "combined";
   v2OutputUsdc: number;
   v3OutputUsdc: number;
   bestExitUsdc: number;
@@ -149,7 +71,7 @@ export interface AgentStrategyProposal {
   strategyAction: AgentStrategyAction;
   proposedLtvBps: number;
   proposedApprovedUsdc: number;
-  exitVenuePreference: "saucerswap_v2" | "saucerswap_v3" | "combined";
+  exitVenuePreference: "jupiter" | "orderbook" | "combined";
   preemptiveUnwindPct: number;
   reasoning: string;
   modelUsed: string;
@@ -182,11 +104,11 @@ export interface ValuationDecision {
   /** Live cost to fake this collateral's price (oracle books + pool) to the break-even point. */
   attackCostUsdc?: number;
   attackCostDetail?: { targetRisePct: number; isLowerBound: boolean; venues: Array<{ venue: string; costUsd: number }> };
-  /** The borrower's ENS credit name and what it did to their LTV. */
-  borrowerCredit?: { name: string; tier: string; adjustBps: number; loansRepaid: number; loansLiquidated: number };
+  /** The borrower's credit account (Borrower PDA) and what it did to their LTV. */
+  borrowerCredit?: { account: string; tier: string; adjustBps: number; loansRepaid: number; loansLiquidated: number };
 }
 
-export type HcsEventType =
+export type DecisionEventType =
   | "UNDERWRITE_DECISION"
   | "AI_STRATEGY_ADJUSTMENT"
   | "MARKET_REPRICED"
@@ -194,17 +116,24 @@ export type HcsEventType =
   | "LIQUIDATION_CHUNK"
   | "CIRCUIT_BREAKER_TRIPPED"
   | "CIRCUIT_BREAKER_RESET"
-  | "ENS_RECORD_UPDATED"
+  | "CREDIT_UPDATED"
+  | "EXPOSURE_CAP_SET"
   | "DEFENSE_DECISION"
   | "ATTACK_REPLAY_STARTED"
   | "SCENARIO_RUN";
 
-export interface HcsAuditRecord {
+/**
+ * One agent decision. Written as an SPL Memo in the same transaction as, and right before, the
+ * action it explains (the program refuses agent actions without it). Long records are written as a
+ * compact form with the sha256 of the full JSON.
+ */
+export interface DecisionRecord {
   protocol: "ko-rema";
   version: "1.0";
-  eventType: HcsEventType;
+  eventType: DecisionEventType;
   market: string;
-  ensName: string;
+  /** Market PDA (or the agent key for agent-wide events). */
+  account: string;
   timestamp: string;
   loanId?: number;
   borrower?: string;
@@ -215,11 +144,13 @@ export interface HcsAuditRecord {
 export interface MarketSnapshot {
   key: MarketKey;
   symbol: string;
-  tokenId: string;
-  tokenAddress: string;
+  /** Mainnet mint the prices and quotes come from. */
+  mainnetMint: string;
+  /** Collateral mint on the deployment cluster (a test mint on devnet). */
+  mint: string;
   decimals: number;
-  ensName: string;
-  hcsTopicId: string;
+  /** Market PDA. */
+  account: string;
   status: MarketStatus;
   oraclePriceUsd: number;
   /** Where the oracle price came from (independent feed, or the testnet replay feed). */
@@ -247,7 +178,7 @@ export interface EnrichedPosition {
   borrower: string;
   marketKey: MarketKey;
   collateralSymbol: string;
-  collateralToken: string;
+  collateralMint: string;
   collateralAmount: number;
   principalUsdc: number;
   accruedInterestUsdc: number;
@@ -258,6 +189,9 @@ export interface EnrichedPosition {
   exitHealthFactor: number;
   oracleHealthFactor: number;
   status: LoanStatus;
-  hcsRef: string;
+  /** Loan PDA. */
+  account: string;
+  /** Exit health in bps as last written on chain (at open, or by the agent after a sale). */
+  healthBpsOnChain: number;
   openedAt: number;
 }

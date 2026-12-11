@@ -1,5 +1,5 @@
 import express from "express";
-import { MarketKey } from "@ko-rema/shared";
+import { isMarketKey, MarketKey, solscanUrl, USDC_DEVNET_CIRCLE } from "@ko-rema/shared";
 import { HTTPFacilitatorClient, x402ResourceServer } from "@x402/core/server";
 import {
   decodePaymentSignatureHeader,
@@ -11,18 +11,19 @@ import { AgentConfig } from "../config/env.js";
 import { UserFacingError } from "./demoActions.js";
 
 /**
- * x402 pay per answer. Any agent (or script) can buy a Ko-Rema answer with one HBAR
- * micro payment, no account and no API key: the route answers 402 with the price, the
- * caller signs a Hedera TransferTransaction to the agent's account, and a hosted
- * facilitator verifies and submits it. The answer is computed before settlement, so a
- * caller is only charged when there is an answer to give.
+ * x402 pay per answer. Any agent (or script) can buy a Ko-Rema answer with one USDC
+ * micro payment on Solana, no account and no API key: the route answers 402 with the price,
+ * the caller signs a USDC transfer to the agent's wallet, and a hosted facilitator verifies
+ * and submits it. The answer is computed before settlement, so a caller is only charged when
+ * there is an answer to give.
  *
  * Fails closed: if the facilitator cannot be reached the paid routes return one plain
  * sentence (503) and the rest of the API keeps working.
  */
 
-const HBAR = "0.0.0"; // native HBAR in the Hedera exact scheme
-const TINYBARS_PER_HBAR = 100_000_000;
+/** Solana devnet, as x402 names it (CAIP-2: solana:<genesis hash prefix>). */
+const SOLANA_DEVNET = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1";
+const USDC_UNITS = 1_000_000;
 
 export interface X402Deps {
   config: AgentConfig;
@@ -32,7 +33,8 @@ export interface X402Deps {
 
 interface PaidRoute {
   path: string;
-  priceHbar: number;
+  /** Same prices as the Hedera version (0.05 and 0.1 HBAR), converted to USDC at $0.0467 per HBAR and rounded up. */
+  priceUsdc: number;
   description: string;
   body: Record<string, string>;
   example: Record<string, unknown>;
@@ -41,29 +43,29 @@ interface PaidRoute {
 export const X402_ROUTES = {
   assess: {
     path: "/x402/assess",
-    priceHbar: Number(process.env.X402_ASSESS_PRICE_HBAR || 0.05),
+    priceUsdc: Number(process.env.X402_ASSESS_PRICE_USDC || 0.0025),
     description:
-      "What is this collateral really worth? Oracle price, the real SaucerSwap exit for the exact size, divergence, manipulation flag and the cost to fake the price.",
-    body: { market: "hbarx | hbar | sauce", collateral: "number, optional (token units)" },
-    example: { market: "hbarx", collateral: 2000 },
+      "What is this collateral really worth? Oracle price, the real Jupiter exit for the exact size, divergence, manipulation flag and the cost to fake the price.",
+    body: { market: "sol | jitosol | jup | orca", collateral: "number, optional (token units)" },
+    example: { market: "jitosol", collateral: 20 },
   },
   quote: {
     path: "/x402/quote",
-    priceHbar: Number(process.env.X402_QUOTE_PRICE_HBAR || 0.1),
+    priceUsdc: Number(process.env.X402_QUOTE_PRICE_USDC || 0.005),
     description:
       "Would Ko-Rema lend this? APPROVE, DOWNSIZE_APPROVE or REJECT with the max USDC, health and the reason.",
     body: {
-      market: "hbarx | hbar | sauce",
+      market: "sol | jitosol | jup | orca",
       collateral: "number (token units)",
       usdc: "number (USDC to borrow)",
-      borrower: "EVM address, optional",
+      borrower: "Solana wallet address, optional",
     },
-    example: { market: "hbarx", collateral: 2000, usdc: 100 },
+    example: { market: "jitosol", collateral: 20, usdc: 100 },
   },
 } satisfies Record<string, PaidRoute>;
 
 function parseMarket(raw: unknown): MarketKey | null {
-  return raw === "hbarx" || raw === "hbar" || raw === "sauce" ? raw : null;
+  return isMarketKey(raw) ? raw : null;
 }
 
 function positive(raw: unknown): number | null {
@@ -71,32 +73,24 @@ function positive(raw: unknown): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-/** "0.0.123@1700000000.123456789" -> "0.0.123-1700000000-123456789" (HashScan / mirror node form). */
-export function hashscanTxId(txId: string): string {
-  const at = txId.indexOf("@");
-  if (at < 0) return txId;
-  return `${txId.slice(0, at)}-${txId.slice(at + 1).replace(".", "-")}`;
-}
-
 export function mountX402(app: express.Express, deps: X402Deps) {
-  const network = (process.env.X402_NETWORK || "hedera:testnet") as `${string}:${string}`;
-  const hashscanNet = network === "hedera:mainnet" ? "mainnet" : "testnet";
+  const network = (process.env.X402_NETWORK || SOLANA_DEVNET) as `${string}:${string}`;
+  const asset = process.env.X402_USDC_MINT || USDC_DEVNET_CIRCLE;
   const facilitatorUrl = process.env.X402_FACILITATOR_URL || "https://x402.org/facilitator";
-  const payTo = process.env.X402_PAY_TO || deps.config.hederaAccountId;
-  const publicUrl = (process.env.X402_PUBLIC_URL || "https://ko-rema-agent.onrender.com").replace(/\/$/, "");
+  const payTo = process.env.X402_PAY_TO || deps.config.agentPubkey;
+  const publicUrl = (process.env.X402_PUBLIC_URL || deps.config.publicUrl).replace(/\/$/, "");
 
-  // Lazy, retrying init: the Hedera scheme (which pulls in the Hiero SDK, ~60 MB) is only
-  // loaded and the facilitator only contacted when a paid route is first hit, so neither a
-  // facilitator outage nor the extra memory touches boot.
+  // Lazy, retrying init: the scheme is only loaded and the facilitator only contacted when a paid
+  // route is first hit, so a facilitator outage never touches boot.
   let ready: Promise<x402ResourceServer> | null = null;
   const ensureReady = () => {
     if (!ready) {
       ready = Promise.race([
         (async () => {
-          const { ExactHederaScheme } = await import("@x402/hedera/exact/server");
+          const { ExactSvmScheme } = await import("@x402/svm/exact/server");
           const server = new x402ResourceServer(
             new HTTPFacilitatorClient({ url: facilitatorUrl })
-          ).register("hedera:*", new ExactHederaScheme());
+          ).register("solana:*", new ExactSvmScheme());
           await server.initialize();
           return server;
         })(),
@@ -113,29 +107,29 @@ export function mountX402(app: express.Express, deps: X402Deps) {
 
   const PAUSED = "Paid answers are paused for a moment. Please try again shortly, or use the free endpoint.";
 
-  const hashscanTx = (id: string) => `https://hashscan.io/${hashscanNet}/transaction/${hashscanTxId(id)}`;
+  const explorerTx = (sig: string) => solscanUrl("tx", sig, network === SOLANA_DEVNET ? "devnet" : "mainnet-beta");
 
   app.get("/x402", (_req, res) => {
     res.json({
       service: "Ko-Rema lending agent",
       protocol: "x402 v2, scheme exact",
       network,
-      asset: "HBAR",
+      asset: `USDC (${asset})`,
       payTo,
       facilitator: facilitatorUrl,
       endpoints: Object.values(X402_ROUTES).map((r) => ({
         method: "POST",
         url: `${publicUrl}${r.path}`,
-        priceHbar: r.priceHbar,
-        priceTinybars: Math.round(r.priceHbar * TINYBARS_PER_HBAR),
+        priceUsdc: r.priceUsdc,
+        priceUnits: Math.round(r.priceUsdc * USDC_UNITS),
         description: r.description,
         body: r.body,
         example: r.example,
       })),
       howToPay: [
         "POST to an endpoint with no payment. You get 402 and a PAYMENT-REQUIRED header (also in the JSON body).",
-        "Sign the Hedera transfer it asks for with @x402/hedera (ExactHederaScheme) and resend with the PAYMENT-SIGNATURE header. @x402/fetch does both steps for you.",
-        "The answer comes back with the settlement transaction and its HashScan link. You are only charged when there is an answer.",
+        "Sign the USDC transfer it asks for with @x402/svm (ExactSvmScheme) and resend with the PAYMENT-SIGNATURE header. @x402/fetch does both steps for you.",
+        "The answer comes back with the settlement transaction and its Solscan link. You are only charged when there is an answer.",
       ],
       free: {
         quote: `${publicUrl}/api/quote`,
@@ -169,7 +163,7 @@ export function mountX402(app: express.Express, deps: X402Deps) {
           scheme: "exact",
           network,
           payTo,
-          price: { asset: HBAR, amount: String(Math.round(route.priceHbar * TINYBARS_PER_HBAR)) },
+          price: { asset, amount: String(Math.round(route.priceUsdc * USDC_UNITS)) },
           maxTimeoutSeconds: 120,
         });
       } catch (err) {
@@ -187,7 +181,7 @@ export function mountX402(app: express.Express, deps: X402Deps) {
 
       const header = req.header("payment-signature") || req.header("x-payment");
       if (!header) {
-        await askForPayment(`This answer costs ${route.priceHbar} HBAR. Pay with x402 to get it.`);
+        await askForPayment(`This answer costs ${route.priceUsdc} USDC. Pay with x402 to get it.`);
         return;
       }
 
@@ -226,7 +220,7 @@ export function mountX402(app: express.Express, deps: X402Deps) {
           return;
         }
 
-        // 5. Settle on Hedera, then hand back the answer and the receipt.
+        // 5. Settle on Solana, then hand back the answer and the receipt.
         const settled = await resourceServer.settlePayment(payload, match);
         if (!settled.success) {
           console.warn("[ko-rema/x402] settle failed:", settled.errorReason, settled.errorMessage);
@@ -237,12 +231,12 @@ export function mountX402(app: express.Express, deps: X402Deps) {
         res.json({
           result,
           payment: {
-            amountHbar: route.priceHbar,
+            amountUsdc: route.priceUsdc,
             payer: settled.payer ?? verified.payer ?? null,
             payTo,
             network: settled.network,
             transaction: settled.transaction,
-            hashscan: hashscanTx(settled.transaction),
+            solscan: explorerTx(settled.transaction),
           },
         });
       } catch (err) {
@@ -256,7 +250,7 @@ export function mountX402(app: express.Express, deps: X402Deps) {
     X402_ROUTES.assess.path,
     paid(X402_ROUTES.assess, (body) => {
       const market = parseMarket(body.market ?? body.marketKey);
-      if (!market) throw new UserFacingError("Pick a market: hbarx, hbar or sauce.");
+      if (!market) throw new UserFacingError("Pick a market: sol, jitosol, jup or orca.");
       const rawCollateral = body.collateral ?? body.collateralAmount;
       const collateral = rawCollateral === undefined ? undefined : positive(rawCollateral);
       if (collateral === null) throw new UserFacingError("Collateral must be a positive number.");
@@ -268,7 +262,7 @@ export function mountX402(app: express.Express, deps: X402Deps) {
     X402_ROUTES.quote.path,
     paid(X402_ROUTES.quote, (body) => {
       const market = parseMarket(body.market ?? body.marketKey);
-      if (!market) throw new UserFacingError("Pick a market: hbarx, hbar or sauce.");
+      if (!market) throw new UserFacingError("Pick a market: sol, jitosol, jup or orca.");
       const collateral = positive(body.collateral ?? body.collateralAmount);
       if (collateral === null) throw new UserFacingError("Enter how much collateral you want to deposit.");
       const usdc = positive(body.usdc ?? body.requestedUsdc);

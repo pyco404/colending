@@ -39,7 +39,7 @@ export interface ValuationInput {
   attackCostUsdc?: number;
   attackCostSafetyFactor?: number;
   /**
-   * Borrower credit from their ENS credit name: added to the LTV ceiling. Positive adjustments can
+   * Borrower credit from their on-chain credit account: added to the LTV ceiling. Positive adjustments can
    * never push opening health below CREDIT_FLOOR_OPENING_HEALTH.
    */
   creditLtvAdjustBps?: number;
@@ -88,7 +88,7 @@ export function computeExitQuote(
   quoteV2AtSize: (size: number) => number,
   v3Bids: OrderbookLevel[],
   collateralAmount: number,
-  v2RouteDescription = "SaucerSwap V2 QuoterV2"
+  v2RouteDescription = "Jupiter quote"
 ): ExitQuoteBreakdown {
   if (collateralAmount <= 0) {
     return {
@@ -122,17 +122,17 @@ export function computeExitQuote(
   }
 
   let bestExitUsdc = v2Only;
-  let venue: ExitQuoteBreakdown["venue"] = "saucerswap_v2";
+  let venue: ExitQuoteBreakdown["venue"] = "jupiter";
   let routeDescription = v2RouteDescription;
 
   if (v3Pure > bestExitUsdc && v3Pure >= splitBest) {
     bestExitUsdc = v3Pure;
-    venue = "saucerswap_v3";
-    routeDescription = "SaucerSwap V3 Orderbook";
+    venue = "orderbook";
+    routeDescription = "Order book";
   } else if (splitBest > bestExitUsdc && splitV3Used > 0) {
     bestExitUsdc = splitBest;
     venue = "combined";
-    routeDescription = `${v2RouteDescription} + V3 Orderbook Bids`;
+    routeDescription = `${v2RouteDescription} + order book bids`;
   }
 
   const effectiveExitPriceUsd = collateralAmount > 0 ? bestExitUsdc / collateralAmount : 0;

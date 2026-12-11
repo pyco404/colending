@@ -1,32 +1,31 @@
 import { describe, expect, it } from "vitest";
 import {
-  borrowerLabel,
   computeCreditTier,
   CREDIT_TIER_LTV_ADJUST_BPS,
   DEFAULT_POLICY,
+  DEFAULT_POLICY_VALUES,
   mergePolicyOverEnv,
-  parsePolicyRecords,
   parseRecentOutcomes,
-  POLICY_ALL_KEYS,
+  policyFromAccount,
+  policyParams,
+  recentFromAccount,
 } from "../src/adapters/policy.js";
 
 describe("policy", () => {
-  it("parses ENS strings and falls back field by field", () => {
-    const values = POLICY_ALL_KEYS.map(() => "");
-    values[0] = "1200";
-    values[4] = "1.3";
-    values[8] = "abc";
-    const p = parsePolicyRecords(values);
-    expect(p.maxDivergenceBps).toBe(1200);
-    expect(p.minOpeningHealth).toBe(1.3);
-    expect(p.perLoanCapUsdc).toBe(DEFAULT_POLICY.perLoanCapUsdc);
-    expect(p.source).toBe("ens");
+  it("round-trips the on-chain Policy account integers", () => {
+    const params = policyParams(DEFAULT_POLICY_VALUES);
+    expect(params.minOpeningHealthBps).toBe(12500);
+    expect(params.perLoanCapUsdc).toBe(500_000_000);
+    const p = policyFromAccount({ ...params, perLoanCapUsdc: { toString: () => String(params.perLoanCapUsdc) }, text: "" });
+    for (const [k, v] of Object.entries(DEFAULT_POLICY_VALUES)) expect(p[k as keyof typeof p]).toBeCloseTo(v as number, 9);
+    expect(p.source).toBe("chain");
+    expect(p.policyText).toBe(DEFAULT_POLICY.policyText);
   });
 
-  it("env overrides only built in defaults, never ENS values", () => {
+  it("env overrides only built in defaults, never on-chain values", () => {
     expect(mergePolicyOverEnv(DEFAULT_POLICY, { maxDivergenceBps: 900 }).maxDivergenceBps).toBe(900);
-    const fromEns = { ...DEFAULT_POLICY, source: "ens" as const };
-    expect(mergePolicyOverEnv(fromEns, { maxDivergenceBps: 900 }).maxDivergenceBps).toBe(1500);
+    const fromChain = { ...DEFAULT_POLICY, source: "chain" as const };
+    expect(mergePolicyOverEnv(fromChain, { maxDivergenceBps: 900 }).maxDivergenceBps).toBe(1500);
   });
 
   it("credit tiers", () => {
@@ -39,8 +38,8 @@ describe("policy", () => {
     expect(CREDIT_TIER_LTV_ADJUST_BPS).toEqual({ strong: 300, good: 150, new: 0, impaired: -1500 });
   });
 
-  it("borrower label is the first 10 hex chars", () => {
-    expect(borrowerLabel("0xb2157a3d50501F45E32C3a435916C703F4C26B94")).toBe("b2157a3d50");
-    expect(() => borrowerLabel("0x123")).toThrow();
+  it("reads recent outcomes from the credit account", () => {
+    expect(recentFromAccount([0, 1, 2])).toEqual(["R", "L"]);
+    expect(computeCreditTier(2, 1, recentFromAccount([1, 1, 2]))).toBe("impaired");
   });
 });

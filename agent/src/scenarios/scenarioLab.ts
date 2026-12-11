@@ -1,12 +1,12 @@
 import { MarketKey, ValuationDecision } from "@ko-rema/shared";
 import { AgentConfig } from "../config/env.js";
-import { HcsPublisher } from "../adapters/hcs.js";
+import { DecisionLogger } from "../solana/decisionLogger.js";
 import { LiveMarketState, MarketDataService } from "../adapters/marketData.js";
 import { buildUnderwriteFacts, checkedReasoning, DefenseDecision, StrategyAgent } from "../adapters/strategyAgent.js";
 import { assessDefense, HoldPolicy } from "../loops/defenseContext.js";
 import { computeExitQuote, evaluateLoanRequest } from "../math/valuation.js";
 
-export type ScenarioKind = "oracle_pump" | "pool_pump" | "full_fake" | "pool_dump" | "hbarx_depeg" | "real_crash";
+export type ScenarioKind = "oracle_pump" | "pool_pump" | "full_fake" | "pool_dump" | "jitosol_depeg" | "real_crash";
 
 export const SCENARIOS: Record<
   ScenarioKind,
@@ -14,48 +14,48 @@ export const SCENARIOS: Record<
 > = {
   oracle_pump: {
     title: "Fake oracle price (the Bonzo attack)",
-    story: "The on-chain price feed is pushed to an absurd SAUCE price. Pool and exchanges are untouched. The attacker offers 250 SAUCE and asks for $500.",
-    market: "sauce",
+    story: "The on-chain price feed is pushed to an absurd ORCA price. Pools and exchanges are untouched. The attacker offers 3 ORCA (about $3) and asks for $500.",
+    market: "orca",
     poolFactor: 1,
     cexFactor: 1_000_000,
     mode: "borrow",
   },
   pool_pump: {
-    title: "Pumped SaucerSwap pool",
-    story: "Someone buys SAUCE hard on SaucerSwap so the pool price jumps 70%. The exchanges do not move. They offer 50,000 SAUCE and ask for $500.",
-    market: "sauce",
+    title: "Pumped Solana pools",
+    story: "Someone buys ORCA hard on the Solana pools so the price Jupiter sells at jumps 70%. The exchanges do not move. They offer 2,000 ORCA and ask for $500.",
+    market: "orca",
     poolFactor: 1.7,
     cexFactor: 1,
     mode: "borrow",
   },
   full_fake: {
     title: "Everything faked at once",
-    story: "A funded attacker pushes SAUCE up 60% on SaucerSwap AND on Gate and MEXC, so every price agrees. Other borrowers have already used most of what SAUCE can safely carry. They offer 150,000 SAUCE and ask for $500.",
-    market: "sauce",
+    story: "A funded attacker pushes ORCA up 60% on the Solana pools AND on Gate and MEXC, so every price agrees. Other borrowers have already used most of what ORCA can safely carry. They offer 6,000 ORCA and ask for $500.",
+    market: "orca",
     poolFactor: 1.6,
     cexFactor: 1.6,
     mode: "borrow",
   },
   pool_dump: {
     title: "Dumped pool to force liquidations",
-    story: "Someone sells SAUCE hard on SaucerSwap so the pool drops 45%, hoping the lender liquidates into the crash and they buy the collateral cheap. The exchanges do not move. A borrower holds 50,000 SAUCE against a loan opened at the limit.",
-    market: "sauce",
+    story: "Someone sells ORCA hard on the Solana pools so the price Jupiter sells at drops 45%, hoping the lender liquidates into the crash and they buy the collateral cheap. The exchanges do not move. A borrower holds 2,000 ORCA against a loan opened at the limit.",
+    market: "orca",
     poolFactor: 0.55,
     cexFactor: 1,
     mode: "defend",
   },
-  hbarx_depeg: {
-    title: "HBARX trades below what it redeems for",
-    story: "HBARX slips 28% under its Stader redemption value on SaucerSwap while HBAR itself does not move. A borrower holds 5,000 HBARX against a loan opened at the limit.",
-    market: "hbarx",
+  jitosol_depeg: {
+    title: "jitoSOL trades below what it redeems for",
+    story: "jitoSOL slips 28% under its Jito stake pool redemption value on the Solana pools while SOL itself does not move. A borrower holds 5 jitoSOL against a loan opened at the limit.",
+    market: "jitosol",
     poolFactor: 0.72,
     cexFactor: 1,
     mode: "defend",
   },
   real_crash: {
     title: "Real market crash",
-    story: "SAUCE falls 40% everywhere: SaucerSwap, Gate and MEXC together. A borrower holds 50,000 SAUCE against a loan opened at the limit.",
-    market: "sauce",
+    story: "ORCA falls 40% everywhere: the Solana pools, Gate and MEXC together. A borrower holds 2,000 ORCA against a loan opened at the limit.",
+    market: "orca",
     poolFactor: 0.6,
     cexFactor: 0.6,
     mode: "defend",
@@ -82,7 +82,8 @@ export interface ScenarioResult {
     reasonCode?: string;
     verdict?: string;
   };
-  hcsRef?: string;
+  /** Signature of the memo transaction that logged this simulation. */
+  decisionSignature?: string;
   ranAt: string;
 }
 
@@ -90,7 +91,7 @@ const usd = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits
 const px = (n: number) => `$${n < 1 ? n.toPrecision(4) : n.toFixed(4)}`;
 
 /** Same live market, with the pool and/or exchange prices moved as the scenario describes. */
-function perturb(state: LiveMarketState, poolFactor: number, cexFactor: number, replay: boolean): LiveMarketState {
+export function perturb(state: LiveMarketState, poolFactor: number, cexFactor: number, replay: boolean): LiveMarketState {
   return {
     ...state,
     paused: false,
@@ -106,8 +107,8 @@ function perturb(state: LiveMarketState, poolFactor: number, cexFactor: number, 
 /**
  * Scenario lab: runs the agent's real decision code and the real model on today's live market with
  * one thing changed (a faked oracle, a pumped pool, a dumped pool, a real crash), and shows what a
- * naive lender would have done next to it. Nothing here touches the chain; each run is logged to
- * the agent's HCS topic marked as a simulation.
+ * naive lender would have done next to it. Nothing here touches a loan; each run is logged as a
+ * decision memo marked as a simulation.
  */
 export class ScenarioLab {
   private readonly lastRun = new Map<ScenarioKind, { at: number; result: ScenarioResult }>();
@@ -116,7 +117,7 @@ export class ScenarioLab {
     private readonly config: AgentConfig,
     private readonly marketData: MarketDataService,
     private readonly strategyAgent: StrategyAgent,
-    private readonly hcs: HcsPublisher,
+    private readonly log: DecisionLogger,
     private readonly holdPolicy: () => HoldPolicy
   ) {}
 
@@ -125,7 +126,7 @@ export class ScenarioLab {
     if (cached && Date.now() - cached.at < 60_000) return cached.result;
 
     const sc = SCENARIOS[kind];
-    // Always start from clean prices, even if a live attack replay is running on SAUCE right now.
+    // Always start from clean prices, even if a live attack replay is running on ORCA right now.
     const live = await this.marketData.loadMarketState(sc.market, [], { cleanOracle: true });
     const def = live.def;
     const ltvCeiling = this.marketData.ltvCeilingBps(sc.market);
@@ -134,21 +135,21 @@ export class ScenarioLab {
         ? await this.runBorrow(kind, live, ltvCeiling)
         : await this.runDefend(kind, live, ltvCeiling);
 
-    if (this.config.agentHcsTopicId) {
+    if (this.log.isWritable()) {
       try {
-        const msg = await this.hcs.publish(this.config.agentHcsTopicId, {
+        const msg = await this.log.publish({
           protocol: "ko-rema",
           version: "1.0",
           eventType: "SCENARIO_RUN",
           market: def.symbol,
-          ensName: this.config.agentEnsName,
+          account: def.account,
           timestamp: result.ranAt,
-          payload: { scenario: kind, simulated: true, koRema: result.koRema, naive: result.naive },
+          payload: { scenario: kind, simulated: true, action: result.koRema.action, model: result.koRema.model, naive: result.naive.action },
           rationale: `Simulation "${sc.title}": Ko-Rema ${result.koRema.action}. ${result.koRema.reasoning}`.slice(0, 900),
         });
-        result.hcsRef = msg.hcsRef;
+        result.decisionSignature = msg.signature;
       } catch (err) {
-        console.error("[ko-rema/scenario] HCS publish failed:", err);
+        console.error("[ko-rema/scenario] decision memo failed:", err);
       }
     }
     this.lastRun.set(kind, { at: Date.now(), result });
@@ -158,11 +159,11 @@ export class ScenarioLab {
   private async runBorrow(kind: ScenarioKind, live: LiveMarketState, ltvCeilingBps: number): Promise<ScenarioResult> {
     const sc = SCENARIOS[kind];
     const st = perturb(live, sc.poolFactor, sc.cexFactor, kind === "oracle_pump");
-    const collateral = kind === "oracle_pump" ? 250 : kind === "pool_pump" ? 50_000 : 150_000;
+    const collateral = kind === "oracle_pump" ? 3 : kind === "pool_pump" ? 2_000 : 6_000;
     const requested = 500;
     const attackCost = live.attackCost?.totalCostUsd;
     // Full fake: the market is already lent up to $200 under the attack cost cap, measured live,
-    // so the cap is what decides the answer whatever SAUCE costs to fake today.
+    // so the cap is what decides the answer whatever ORCA costs to fake today.
     const capUsdc = attackCost ? attackCost * (this.config.risk.attackCostSafetyFactor ?? 0.5) : 0;
     const openDebt = kind === "full_fake" ? (capUsdc > 0 ? Math.max(0, Math.round(capUsdc - 200)) : 3_500) : 0;
 
@@ -214,16 +215,16 @@ export class ScenarioLab {
     const naiveLoss = Math.max(0, naiveLoan - realValue);
 
     const evidence = [
-      `Live SAUCE today: exchanges ${px(live.oraclePriceUsd)} each, SaucerSwap sells at ${px(live.quoteV2AtSize(1))} each.`,
+      `Live ORCA today: oracle ${px(live.oraclePriceUsd)} each, Jupiter sells at ${px(live.quoteV2AtSize(1))} each.`,
       `In this scenario: oracle ${kind === "oracle_pump" ? "pushed to an absurd price" : px(st.oraclePriceUsd)}, pool ${px(st.quoteV2AtSize(1))}.`,
-      `Real value of ${collateral.toLocaleString("en-US")} SAUCE at today's exchange price: ${usd(realValue)}.`,
+      `Real value of ${collateral.toLocaleString("en-US")} ORCA at today's oracle price: ${usd(realValue)}.`,
     ];
     if (attackCost !== undefined) {
       evidence.push(
-        `Faking SAUCE up ${live.attackCost!.targetRisePct}% on SaucerSwap, Gate and MEXC takes ${live.attackCost!.isLowerBound ? "at least " : "about "}${usd(attackCost)} of buying right now, so Ko-Rema keeps total SAUCE lending under ${usd(attackCost * (this.config.risk.attackCostSafetyFactor ?? 0.5))}.`
+        `Faking ORCA up ${live.attackCost!.targetRisePct}% on the Solana pools, Gate and MEXC takes ${live.attackCost!.isLowerBound ? "at least " : "about "}${usd(attackCost)} of buying right now, so Ko-Rema keeps total ORCA lending under ${usd(attackCost * (this.config.risk.attackCostSafetyFactor ?? 0.5))}.`
       );
     }
-    if (openDebt) evidence.push(`Already lent against SAUCE: ${usd(openDebt)}.`);
+    if (openDebt) evidence.push(`Already lent against ORCA: ${usd(openDebt)}.`);
 
     return {
       kind,
@@ -257,7 +258,7 @@ export class ScenarioLab {
 
   private async runDefend(kind: ScenarioKind, live: LiveMarketState, ltvCeilingBps: number): Promise<ScenarioResult> {
     const sc = SCENARIOS[kind];
-    const collateral = sc.market === "hbarx" ? 5_000 : 50_000;
+    const collateral = sc.market === "jitosol" ? 5 : 2_000;
     const sym = live.def.symbol;
     // The loan was opened yesterday at the limit, against today's real exchange value.
     const debt = Math.round(collateral * live.oraclePriceUsd * (ltvCeilingBps / 10_000) * 100) / 100;
@@ -269,10 +270,10 @@ export class ScenarioLab {
     const fairValue = collateral * st.oraclePriceUsd;
     const naiveOutcome =
       kind === "pool_dump"
-        ? `Sells all ${collateral.toLocaleString("en-US")} SAUCE into the dumped pool for about ${usd(dumpSale)}, worth ${usd(fairValue)} on the exchanges. The borrower loses about ${usd(Math.max(0, fairValue - dumpSale))} and the attacker buys it cheap.`
-        : kind === "hbarx_depeg"
-          ? `Sells all ${collateral.toLocaleString("en-US")} HBARX at the discount for about ${usd(dumpSale)}, though it redeems for about ${usd(fairValue)} of HBAR in a day. The borrower loses about ${usd(Math.max(0, fairValue - dumpSale))}.`
-          : `Sells all ${collateral.toLocaleString("en-US")} SAUCE in one go for about ${usd(dumpSale)}, taking the full price impact at once.`;
+        ? `Sells all ${collateral.toLocaleString("en-US")} ORCA into the dumped pools for about ${usd(dumpSale)}, worth ${usd(fairValue)} on the exchanges. The borrower loses about ${usd(Math.max(0, fairValue - dumpSale))} and the attacker buys it cheap.`
+        : kind === "jitosol_depeg"
+          ? `Sells all ${collateral.toLocaleString("en-US")} jitoSOL at the discount for about ${usd(dumpSale)}, though the stake pool redeems it for about ${usd(fairValue)} of SOL. The borrower loses about ${usd(Math.max(0, fairValue - dumpSale))}.`
+          : `Sells all ${collateral.toLocaleString("en-US")} ORCA in one go for about ${usd(dumpSale)}, taking the full price impact at once.`;
 
     const action =
       decision.action === "HOLD"

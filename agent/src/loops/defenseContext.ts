@@ -36,7 +36,7 @@ export interface DefenseAssessment {
 /**
  * Everything the defense decision needs, computed the same way for live loans and for the
  * scenario lab. Two healths are measured:
- * - exit health: what the collateral sells for on SaucerSwap right now
+ * - exit health: what the collateral sells for through Jupiter right now
  * - exchange health: what it is worth at the independent exchange price
  * When the pool has fallen far below the exchanges while the exchanges say the loan is still
  * safe, the dump looks manufactured: selling into it would hand the attacker the collateral
@@ -77,8 +77,8 @@ export function assessDefense(
         ? `Even at the exchange price the loan is unsafe (health ${cexHealth.toFixed(3)}).`
         : heldMinutes >= policy.maxHoldMinutes
           ? `Already held ${Math.round(heldMinutes)} minutes, the limit is ${policy.maxHoldMinutes}.`
-          : state.def.symbol === "HBARX"
-            ? `HBARX trades ${(poolDiscountBps / 100).toFixed(1)}% below what Stader redeems it for, while health at the redemption value is ${cexHealth.toFixed(3)}.`
+          : state.def.key === "jitosol"
+            ? `jitoSOL trades ${(poolDiscountBps / 100).toFixed(1)}% below what the Jito stake pool redeems it for, while health at the redemption value is ${cexHealth.toFixed(3)}.`
             : `Pool is ${(poolDiscountBps / 100).toFixed(1)}% below the exchanges while the exchange health is ${cexHealth.toFixed(3)}.`;
 
   const cap = computeLiquidationCapacityUsdc(state.quoteV2AtSize, state.v3Bids, policy.maxSlippageBps, loan.collateralAmount);
@@ -87,14 +87,14 @@ export function assessDefense(
 
   const facts = [
     `Loan #${loan.loanId}: ${loan.collateralAmount} ${state.def.symbol} collateral, debt $${loan.totalDebtUsdc.toFixed(2)}.`,
-    `Real SaucerSwap sell value for all collateral now: $${exitQuote.bestExitUsdc.toFixed(2)}. Exit health ${health.toFixed(3)} (warning below ${WARNING_HEALTH.toFixed(2)}, liquidation below 1.000).`,
+    `Real Jupiter sell value for all collateral now: $${exitQuote.bestExitUsdc.toFixed(2)}. Exit health ${health.toFixed(3)} (warning below ${WARNING_HEALTH.toFixed(2)}, liquidation below 1.000).`,
     `Value at the exchange price (${state.oracleSource}): $${oracleValue.toFixed(2)}. Exchange health ${cexHealth.toFixed(3)}.`,
     `The pool is ${(poolDiscountBps / 100).toFixed(1)}% below the exchange price.`,
-    `Recent SaucerSwap order book: ${state.v3Telemetry.recentTradeCount} trades, $${Math.round(state.v3Telemetry.recentVolumeUsdc)} volume, bid/ask skew ${state.v3Telemetry.bidAskSkew.toFixed(2)}, spread ${state.v3Telemetry.spreadBps} bps.`,
+    `Recent exchange order book (${state.v3Telemetry.orderbookId ?? "none"}): ${state.v3Telemetry.recentTradeCount} trades, $${Math.round(state.v3Telemetry.recentVolumeUsdc)} volume, bid/ask skew ${state.v3Telemetry.bidAskSkew.toFixed(2)}, spread ${state.v3Telemetry.spreadBps} bps.`,
     `Largest single sale inside the ${(policy.maxSlippageBps / 100).toFixed(1)}% slippage cap: ${cap.maxCollateralTokens} ${state.def.symbol}.`,
-    ...(state.def.symbol === "HBARX"
+    ...(state.def.key === "jitosol"
       ? [
-          "HBARX has a second exit: Stader redeems it for HBAR at its published rate after about 24 hours, so the exchange-side value above is its redemption value. A pool discount to that value is a temporary depeg, not a loss, as long as HBAR itself holds.",
+          "jitoSOL has a second exit: the Jito stake pool redeems it for SOL at the pool rate (instantly for a fee, or at the end of the epoch, about two days, when unstaking), so the exchange-side value above is its redemption value. A pool discount to that value is a temporary depeg, not a loss, as long as SOL itself holds.",
         ]
       : []),
     holdAllowed

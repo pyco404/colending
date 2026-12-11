@@ -24,15 +24,21 @@
     "scope:agent-roles": "tsx ../scripts/scope-agent-roles.ts",
     "register:erc8004": "tsx ../scripts/register-erc8004.ts",
     "register:hcs10": "tsx ../scripts/register-hcs10.ts",
-    "ask:korema": "tsx ../scripts/ask-korema.ts"
+    "ask:korema": "tsx ../scripts/ask-korema.ts",
+    "e2e:solana": "tsx ../scripts/e2e-solana.mts"
   },
   "dependencies": {
+    "@coral-xyz/anchor": "^0.32.1",
     "@hashgraph/sdk": "^2.58.0",
     "@hashgraphonline/standards-sdk": "^0.1.192",
     "@ko-rema/shared": "*",
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0",
     "@x402/core": "^2.33.0",
     "@x402/fetch": "^2.33.0",
     "@x402/hedera": "^2.33.0",
+    "@x402/svm": "^2.34.0",
+    "bs58": "^6.0.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "ethers": "^6.13.5",

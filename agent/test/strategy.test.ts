@@ -88,7 +88,7 @@ describe("Ko-Rema AI Strategy Agent + Deterministic Safety Guardrail", () => {
         strategyAction: "APPROVE",
         proposedLtvBps: 9000, // Unsafe 90% LTV!
         proposedApprovedUsdc: 250, // Above requested & deterministic max!
-        exitVenuePreference: "saucerswap_v2",
+        exitVenuePreference: "jupiter",
         preemptiveUnwindPct: 0,
         reasoning: "Overly aggressive proposal.",
       },
@@ -130,7 +130,7 @@ describe("Ko-Rema AI Strategy Agent + Deterministic Safety Guardrail", () => {
         strategyAction: "APPROVE",
         proposedLtvBps: 7000,
         proposedApprovedUsdc: 500,
-        exitVenuePreference: "saucerswap_v2",
+        exitVenuePreference: "jupiter",
         preemptiveUnwindPct: 0,
         reasoning: "Hallucinated approval.",
       },

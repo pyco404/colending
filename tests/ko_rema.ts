@@ -375,6 +375,7 @@ describe("ko_rema", () => {
     expect(Array.from(c.recent)).to.deep.eq([0, 1, 2]);
     const m = await program.account.market.fetch(market);
     expect(m.exposureUsdc.toNumber()).to.eq(0);
+    expect(m.badDebtUsdc.toNumber()).to.eq(0);
     const cfg = await program.account.config.fetch(config);
     expect(cfg.totalLentUsdc.toNumber()).to.eq(0);
   });

@@ -33,3 +33,5 @@ target/
 test-ledger/
 
 
+keys/
+agent/data/

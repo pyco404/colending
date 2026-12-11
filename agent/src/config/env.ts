@@ -1,50 +1,53 @@
 import * as dotenv from "dotenv";
+import * as fs from "fs";
 import * as path from "path";
 import {
-  ENSV2_SEPOLIA_CONTRACTS,
-  HEDERA_MAINNET_CONTRACTS,
-  HEDERA_TESTNET_CONTRACTS,
-  HederaNetwork,
+  KoRemaDeployment,
   MarketKey,
+  MARKET_KEYS,
+  SOLANA_MARKETS,
+  SolanaCluster,
+  defaultRpcUrl,
+  pdas,
+  KO_REMA_PROGRAM_ID,
 } from "@ko-rema/shared";
+import { PublicKey } from "@solana/web3.js";
 
 dotenv.config({ path: path.resolve(process.cwd(), "../.env") });
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 
 export interface MarketDefinition {
   key: MarketKey;
-  symbol: "HBARX" | "HBAR" | "SAUCE";
-  tokenId: string;
-  tokenAddress: `0x${string}`;
+  symbol: string;
+  /** Mainnet mint: every price and sell quote is read for this mint. */
+  mainnetMint: string;
+  /** Collateral mint on the deployment cluster (a test mint on devnet). Empty until deployed. */
+  mint: string;
   decimals: number;
-  ensName: string;
-  hcsTopicId: string;
+  /** Market PDA. Empty until deployed. */
+  account: string;
   hardCapUsdc: number;
   liquidationThresholdBps: number;
+  /** Long-tail demo market (the Bonzo replay target). */
+  longTail: boolean;
 }
 
 export interface AgentConfig {
-  hederaNetwork: HederaNetwork;
-  hederaRpcUrl: string;
-  hederaMirrorUrl: string;
-  hederaAccountId: string;
-  hederaPrivateKey: string;
-  loanBookAddress: string;
-  mockOracleAddress: string;
-  saucerSwapV2QuoterAddress: string;
-  saucerSwapV2RouterAddress: string;
-  saucerSwapV3OrderbookApi: string;
-  ensNetwork: "sepolia" | "mainnet";
-  ensRpcUrl: string;
-  ensAgentPrivateKey: string;
-  ensRootDomain: string;
-  agentEnsName: string;
-  agentHcsTopicId: string;
-  ensUniversalResolverAddress: string;
-  ensPermissionedResolverAddress: string;
-  /** Optional; the adapter reads it from borrowers.<root> by name when empty. */
-  ensCreditResolverAddress: string;
-  ensUserRegistryAddress: string;
+  cluster: SolanaCluster;
+  rpcUrl: string;
+  /** Mainnet RPC, read only (Jito stake pool rate). Never sent a transaction. */
+  mainnetRpcUrl: string;
+  programId: string;
+  /** Agent keypair (JSON array, base58 secret, or a path to a keypair file). */
+  agentSecret: string;
+  /** Devnet demo key: faucet and attack replay only. */
+  demoSecret: string;
+  /** The agent's public key, from the deployment (lets a read-only process find the audit log). */
+  agentPubkey: string;
+  usdcMint: string;
+  jupiterQuoteApi: string;
+  /** Public URL where clients reach this agent. */
+  publicUrl: string;
   llmProvider: "glm" | "gemini" | "openai";
   glmApiKey: string;
   glmModel: string;
@@ -54,7 +57,6 @@ export interface AgentConfig {
   openaiApiKey: string;
   openaiModel: string;
   apiPort: number;
-  underwritePollMs: number;
   defensePollMs: number;
   risk: {
     maxDivergenceBps: number;
@@ -63,7 +65,7 @@ export interface AgentConfig {
     minLtvBps: number;
     liquidationThresholdBps: number;
     minLoanUsdc: number;
-    /** From the ENS rulebook (policy.ko-rema.eth). */
+    /** From the on-chain rulebook (Policy PDA). */
     minOpeningHealth?: number;
     attackCostSafetyFactor?: number;
   };
@@ -77,41 +79,65 @@ function numEnv(name: string, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-export function loadConfig(): AgentConfig {
-  const hederaNetwork: HederaNetwork =
-    process.env.HEDERA_NETWORK === "mainnet" ? "mainnet" : "testnet";
-  const ensRootDomain = process.env.ENS_ROOT_DOMAIN || "ko-rema.eth";
+function parseCluster(raw: string | undefined): SolanaCluster {
+  if (raw === "mainnet-beta" || raw === "localnet") return raw;
+  return "devnet";
+}
 
-  const defaults =
-    hederaNetwork === "mainnet" ? HEDERA_MAINNET_CONTRACTS : HEDERA_TESTNET_CONTRACTS;
+/** deployments/<cluster>.json written by scripts/setup-solana.ts, if present. */
+export function loadDeployment(cluster: SolanaCluster): KoRemaDeployment | null {
+  const candidates = [
+    path.resolve(process.cwd(), `deployments/${cluster}.json`),
+    path.resolve(process.cwd(), `../deployments/${cluster}.json`),
+  ];
+  for (const file of candidates) {
+    if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8")) as KoRemaDeployment;
+  }
+  return null;
+}
+
+export function loadConfig(): AgentConfig {
+  const cluster = parseCluster(process.env.SOLANA_CLUSTER);
+  if (cluster === "mainnet-beta") {
+    throw new Error("Ko-Rema runs on devnet or localnet only. Mainnet is read for prices, never written.");
+  }
+  const dep = loadDeployment(cluster);
+  const programId = process.env.KO_REMA_PROGRAM_ID || dep?.programId || KO_REMA_PROGRAM_ID.toBase58();
+  const find = pdas(new PublicKey(programId));
+  const hardCap = numEnv("PER_LOAN_CAP_USDC", 500);
+
+  const markets = Object.fromEntries(
+    MARKET_KEYS.map((key) => {
+      const info = SOLANA_MARKETS[key];
+      const envMint = process.env[`${key.toUpperCase()}_MINT`];
+      const mint = envMint || dep?.markets?.[key]?.mint || "";
+      const account = mint ? find.market(new PublicKey(mint)).toBase58() : "";
+      const def: MarketDefinition = {
+        key,
+        symbol: info.symbol,
+        mainnetMint: info.mainnetMint,
+        mint,
+        decimals: info.decimals,
+        account,
+        hardCapUsdc: hardCap,
+        liquidationThresholdBps: info.liquidationThresholdBps,
+        longTail: info.longTail,
+      };
+      return [key, def];
+    })
+  ) as Record<MarketKey, MarketDefinition>;
 
   return {
-    hederaNetwork,
-    hederaRpcUrl: process.env.HEDERA_RPC_URL || defaults.rpcUrl,
-    hederaMirrorUrl: process.env.HEDERA_MIRROR_URL || defaults.mirrorNodeUrl,
-    hederaAccountId: process.env.HEDERA_ACCOUNT_ID || "",
-    hederaPrivateKey: process.env.HEDERA_PRIVATE_KEY || "",
-    loanBookAddress: process.env.LOANBOOK_ADDRESS || "",
-    mockOracleAddress: process.env.MOCK_ORACLE_ADDRESS || "",
-    saucerSwapV2QuoterAddress:
-      process.env.SAUCERSWAP_V2_QUOTER_ADDRESS ||
-      HEDERA_MAINNET_CONTRACTS.saucerSwapV2QuoterAddress,
-    saucerSwapV2RouterAddress:
-      process.env.SAUCERSWAP_V2_ROUTER_ADDRESS ||
-      HEDERA_MAINNET_CONTRACTS.saucerSwapV2RouterAddress,
-    saucerSwapV3OrderbookApi:
-      process.env.SAUCERSWAP_V3_ORDERBOOK_API || defaults.saucerSwapV3OrderbookApi,
-    ensNetwork: process.env.ENS_NETWORK === "mainnet" ? "mainnet" : "sepolia",
-    ensRpcUrl: process.env.ENS_RPC_URL || "https://rpc.sepolia.org",
-    ensAgentPrivateKey: process.env.ENS_AGENT_PRIVATE_KEY || "",
-    ensRootDomain,
-    agentEnsName: `agent.${ensRootDomain}`,
-    agentHcsTopicId: process.env.HCS_TOPIC_AGENT || "",
-    ensUniversalResolverAddress:
-      process.env.ENS_UNIVERSAL_RESOLVER_ADDRESS || ENSV2_SEPOLIA_CONTRACTS.universalResolver,
-    ensPermissionedResolverAddress: process.env.ENS_PERMISSIONED_RESOLVER_ADDRESS || "",
-    ensCreditResolverAddress: process.env.ENS_CREDIT_RESOLVER_ADDRESS || "",
-    ensUserRegistryAddress: process.env.ENS_USER_REGISTRY_ADDRESS || "",
+    cluster,
+    rpcUrl: process.env.SOLANA_RPC_URL || defaultRpcUrl(cluster),
+    mainnetRpcUrl: process.env.SOLANA_MAINNET_RPC_URL || defaultRpcUrl("mainnet-beta"),
+    programId,
+    agentSecret: process.env.SOLANA_AGENT_KEYPAIR || "",
+    demoSecret: process.env.SOLANA_DEMO_KEYPAIR || "",
+    agentPubkey: process.env.AGENT_PUBKEY || dep?.agent || "",
+    usdcMint: process.env.USDC_MINT || dep?.usdcMint || "",
+    jupiterQuoteApi: process.env.JUPITER_QUOTE_API || "https://lite-api.jup.ag/swap/v1/quote",
+    publicUrl: (process.env.AGENT_PUBLIC_URL || "http://localhost:4000").replace(/\/$/, ""),
     llmProvider:
       process.env.LLM_PROVIDER === "openai"
         ? "openai"
@@ -120,14 +146,12 @@ export function loadConfig(): AgentConfig {
           : "glm",
     glmApiKey: process.env.GLM_API_KEY || "",
     glmModel: process.env.GLM_MODEL || "glm-4.5-flash",
-    glmBaseUrl:
-      process.env.GLM_BASE_URL || "https://api.z.ai/api/paas/v4/chat/completions",
+    glmBaseUrl: process.env.GLM_BASE_URL || "https://api.z.ai/api/paas/v4/chat/completions",
     geminiApiKey: process.env.GEMINI_API_KEY || "",
     geminiModel: process.env.GEMINI_MODEL || "gemini-2.5-flash",
     openaiApiKey: process.env.OPENAI_API_KEY || "",
     openaiModel: process.env.OPENAI_MODEL || "gpt-4o-mini",
     apiPort: numEnv("PORT", numEnv("AGENT_API_PORT", 4000)),
-    underwritePollMs: numEnv("UNDERWRITE_POLL_MS", 5000),
     defensePollMs: numEnv("DEFENSE_POLL_MS", 60000),
     risk: {
       maxDivergenceBps: numEnv("MAX_DIVERGENCE_BPS", 1500),
@@ -137,46 +161,6 @@ export function loadConfig(): AgentConfig {
       liquidationThresholdBps: numEnv("LIQUIDATION_THRESHOLD_BPS", 8200),
       minLoanUsdc: numEnv("MIN_LOAN_USDC", 5),
     },
-    markets: {
-      hbarx: {
-        key: "hbarx",
-        symbol: "HBARX",
-        tokenId: HEDERA_MAINNET_CONTRACTS.hbarxTokenId,
-        tokenAddress:
-          (process.env.HBARX_EVM_ADDRESS as `0x${string}`) ||
-          HEDERA_MAINNET_CONTRACTS.hbarxAddress,
-        decimals: HEDERA_MAINNET_CONTRACTS.hbarxDecimals,
-        ensName: `hbarx.${ensRootDomain}`,
-        hcsTopicId: process.env.HCS_TOPIC_HBARX || "",
-        hardCapUsdc: hederaNetwork === "mainnet" ? 25 : 500,
-        liquidationThresholdBps: 8200,
-      },
-      hbar: {
-        key: "hbar",
-        symbol: "HBAR",
-        tokenId: HEDERA_MAINNET_CONTRACTS.whbarTokenId,
-        tokenAddress:
-          (process.env.WHBAR_EVM_ADDRESS as `0x${string}`) ||
-          HEDERA_MAINNET_CONTRACTS.whbarAddress,
-        decimals: HEDERA_MAINNET_CONTRACTS.whbarDecimals,
-        ensName: `hbar.${ensRootDomain}`,
-        hcsTopicId: process.env.HCS_TOPIC_HBAR || "",
-        hardCapUsdc: hederaNetwork === "mainnet" ? 25 : 500,
-        liquidationThresholdBps: 8500,
-      },
-      sauce: {
-        key: "sauce",
-        symbol: "SAUCE",
-        tokenId: HEDERA_MAINNET_CONTRACTS.sauceTokenId,
-        tokenAddress:
-          (process.env.SAUCE_EVM_ADDRESS as `0x${string}`) ||
-          HEDERA_MAINNET_CONTRACTS.sauceAddress,
-        decimals: HEDERA_MAINNET_CONTRACTS.sauceDecimals,
-        ensName: `sauce.${ensRootDomain}`,
-        hcsTopicId: process.env.HCS_TOPIC_SAUCE || "",
-        hardCapUsdc: hederaNetwork === "mainnet" ? 25 : 500,
-        liquidationThresholdBps: 7800,
-      },
-    },
+    markets,
   };
 }

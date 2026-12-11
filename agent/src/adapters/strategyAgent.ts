@@ -18,7 +18,7 @@ export interface RawAiStrategyOutput {
   strategyAction: AgentStrategyAction;
   proposedLtvBps: number;
   proposedApprovedUsdc: number;
-  exitVenuePreference: "saucerswap_v2" | "saucerswap_v3" | "combined";
+  exitVenuePreference: "jupiter" | "orderbook" | "combined";
   preemptiveUnwindPct: number;
   reasoning: string;
 }
@@ -132,7 +132,7 @@ const pct = (bps: number) => (bps > 100_000 ? "over 1,000%" : `${(bps / 100).toF
 export function buildUnderwriteFacts(d: ValuationDecision): string[] {
   const facts = [
     `Collateral: ${d.collateralAmount} ${d.collateralSymbol}. Requested loan: ${usd(d.requestedUsdc)}.`,
-    `Oracle value: ${usd(d.oracleValueUsdc)}. Real SaucerSwap sell quote for this exact size: ${usd(d.exitQuote.bestExitUsdc)}.`,
+    `Oracle value: ${usd(d.oracleValueUsdc)}. Real Jupiter sell quote for this exact size: ${usd(d.exitQuote.bestExitUsdc)}.`,
     d.exitQuote.bestExitUsdc < d.oracleValueUsdc
       ? `The sell quote is ${pct(d.haircutBps)} below the oracle value, so collateral is valued at the sell quote ${usd(d.collateralValueUsdc)}.`
       : `The sell quote is not below the oracle value, so collateral is valued at the oracle value ${usd(d.collateralValueUsdc)}.`,
@@ -142,7 +142,7 @@ export function buildUnderwriteFacts(d: ValuationDecision): string[] {
   if (d.borrowerCredit) {
     const c = d.borrowerCredit;
     facts.push(
-      `Borrower credit (${c.name}): ${c.tier}, ${c.loansRepaid} repaid, ${c.loansLiquidated} liquidated. LTV ceiling adjusted by ${c.adjustBps >= 0 ? "+" : ""}${(c.adjustBps / 100).toFixed(1)}%.`
+      `Borrower credit (on-chain credit account): ${c.tier}, ${c.loansRepaid} repaid, ${c.loansLiquidated} liquidated. LTV ceiling adjusted by ${c.adjustBps >= 0 ? "+" : ""}${(c.adjustBps / 100).toFixed(1)}%.`
     );
   }
   if (typeof d.attackCostUsdc === "number" && d.attackCostDetail) {
@@ -348,7 +348,7 @@ export function clampDefenseDecision(
 
 /**
  * Autonomous AI Strategy Brain for Ko-Rema.
- * Synthesizes live SaucerSwap V2 depth, V3 orderbook skew/spread/trade velocity,
+ * Synthesizes live Jupiter depth, exchange order book skew/spread/trade velocity,
  * oracle-vs-exit drift, and active portfolio exposure to decide lending & defense strategy
  * inside the deterministic safety envelope.
  */
@@ -432,9 +432,9 @@ export class StrategyAgent {
   async decideDefense(ctx: DefenseContext): Promise<DefenseDecision> {
     const prompt = JSON.stringify(
       {
-        role: "Ko-Rema defense agent on Hedera",
+        role: "Ko-Rema defense agent on Solana",
         instruction:
-          "An open loan's exit-based health is low. First judge the price move from the evidence: is it a MANUFACTURED_DUMP (someone pushed the SaucerSwap pool down to force liquidations while the wider market did not move), a REAL_MOVE (the market really fell), or UNSURE? Weigh the gap between the pool and the exchange prices, whether the exchange sources agree with each other, the orderbook skew, spread and recent trades, and the quote ladder. Then act. Health = (real SaucerSwap sell value x liquidation threshold) / debt. Below 1.0 you must liquidate (you choose the number of chunks: more chunks, less price impact, more time exposed) UNLESS guardrails.holdAllowed is true, in which case you may HOLD rather than sell into a pool you judge manipulated; if you judge the move real, liquidate. Between 1.0 and the warning level you may HOLD or sell up to 50% early (PARTIAL_UNWIND). Return ONLY JSON matching outputSchema. In reasoning, only use numbers that appear in facts.",
+          "An open loan's exit-based health is low. First judge the price move from the evidence: is it a MANUFACTURED_DUMP (someone pushed the Solana pools down to force liquidations while the wider market did not move), a REAL_MOVE (the market really fell), or UNSURE? Weigh the gap between the pools and the exchange prices, whether the exchange sources agree with each other, the orderbook skew, spread and recent trades, and the quote ladder. Then act. Health = (real Jupiter sell value x liquidation threshold) / debt. Below 1.0 you must liquidate (you choose the number of chunks: more chunks, less price impact, more time exposed) UNLESS guardrails.holdAllowed is true, in which case you may HOLD rather than sell into pools you judge manipulated; if you judge the move real, liquidate. Between 1.0 and the warning level you may HOLD or sell up to 50% early (PARTIAL_UNWIND). Return ONLY JSON matching outputSchema. In reasoning, only use numbers that appear in facts.",
         facts: ctx.facts,
         quoteLadder: ctx.quoteLadder,
         orderbook: ctx.telemetry,
@@ -478,9 +478,9 @@ export class StrategyAgent {
     const t = ctx.telemetry;
     return JSON.stringify(
       {
-        role: "Ko-Rema Autonomous Hedera DeFi Risk & Strategy Agent",
+        role: "Ko-Rema Autonomous Solana DeFi Risk & Strategy Agent",
         instruction:
-          "Read the live SaucerSwap quotes, V3 orderbook skew/spread/trade velocity, oracle-vs-exit gap and the open book. Choose a lending decision strictly WITHIN the deterministic safety envelope. You MAY tighten LTV or downsize further if orderbook skew is negative, spread is wide, or book concentration is high. Do not do arithmetic in your reasoning: only quote numbers that appear in facts, and only state comparisons that facts state. Return ONLY valid JSON matching the outputSchema.",
+          "Read the live Jupiter quotes, exchange order book skew/spread/trade velocity, oracle-vs-exit gap and the open book. Choose a lending decision strictly WITHIN the deterministic safety envelope. You MAY tighten LTV or downsize further if orderbook skew is negative, spread is wide, or book concentration is high. Do not do arithmetic in your reasoning: only quote numbers that appear in facts, and only state comparisons that facts state. Return ONLY valid JSON matching the outputSchema.",
         facts,
         liveTelemetry: {
           market: d.collateralSymbol,
@@ -491,8 +491,8 @@ export class StrategyAgent {
           exitQuote: d.exitQuote,
           spotDivergenceBps: d.spotDivergenceBps,
           totalHaircutBps: d.haircutBps,
-          v2PoolDepthUsdc: ctx.v2DepthUsdc,
-          v3Orderbook: t,
+          jupiterDepthUsdc: ctx.v2DepthUsdc,
+          exchangeOrderbook: t,
           activeBookDebtUsdc: ctx.activeOpenDebtUsdc,
         },
         deterministicGuardrails: {
@@ -543,7 +543,7 @@ export class StrategyAgent {
                 {
                   role: "system",
                   content:
-                    "You are Ko-Rema, an autonomous DeFi credit & risk agent on Hedera. Output strictly valid JSON matching outputSchema with no markdown fences.",
+                    "You are Ko-Rema, an autonomous DeFi credit & risk agent on Solana. Output strictly valid JSON matching outputSchema with no markdown fences.",
                 },
                 { role: "user", content: prompt },
               ],
@@ -617,7 +617,7 @@ export class StrategyAgent {
           {
             role: "system",
             content:
-              "You are Ko-Rema, an autonomous DeFi credit & risk agent on Hedera. Output strictly valid JSON.",
+              "You are Ko-Rema, an autonomous DeFi credit & risk agent on Solana. Output strictly valid JSON.",
           },
           { role: "user", content: prompt },
         ],

@@ -30,14 +30,8 @@ pub const SEED_COLLATERAL_VAULT: &[u8] = b"collateral_vault";
 pub const SEED_LOAN: &[u8] = b"loan";
 pub const SEED_BORROWER: &[u8] = b"borrower";
 
-pub mod memo_program {
-    use anchor_lang::declare_id;
-    declare_id!("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
-}
-pub mod memo_program_v1 {
-    use anchor_lang::declare_id;
-    declare_id!("Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo");
-}
+pub const MEMO_PROGRAM_ID: Pubkey = pubkey!("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
+pub const MEMO_V1_PROGRAM_ID: Pubkey = pubkey!("Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo");
 
 #[program]
 pub mod ko_rema {
@@ -121,6 +115,7 @@ pub mod ko_rema {
         m.liquidation_threshold_bps = params.liquidation_threshold_bps;
         m.annual_interest_bps = params.annual_interest_bps;
         m.loans_opened = 0;
+        m.bad_debt_usdc = 0;
         m.status_changed_at = Clock::get()?.unix_timestamp;
         m.replay_price_e8 = 0;
         m.replay_set_at = 0;
@@ -454,6 +449,7 @@ pub mod ko_rema {
         config.total_lent_usdc = config.total_lent_usdc.saturating_sub(principal);
         let market = &mut ctx.accounts.market;
         market.exposure_usdc = market.exposure_usdc.saturating_sub(principal);
+        market.bad_debt_usdc = market.bad_debt_usdc.checked_add(total.saturating_sub(out)).unwrap();
 
         let loan = &mut ctx.accounts.loan;
         loan.recovered_usdc = loan.recovered_usdc.checked_add(out).unwrap();
@@ -528,7 +524,7 @@ fn require_decision_memo(instructions: &AccountInfo) -> Result<()> {
     require!(current > 0, KoRemaError::MissingDecisionMemo);
     let prev = load_instruction_at_checked(current - 1, instructions)?;
     require!(
-        (prev.program_id == memo_program::ID || prev.program_id == memo_program_v1::ID)
+        (prev.program_id == MEMO_PROGRAM_ID || prev.program_id == MEMO_V1_PROGRAM_ID)
             && !prev.data.is_empty(),
         KoRemaError::MissingDecisionMemo
     );
@@ -737,6 +733,8 @@ pub struct Market {
     pub liquidation_threshold_bps: u16,
     pub annual_interest_bps: u16,
     pub loans_opened: u64,
+    /// Debt left unpaid when a liquidation ran out of collateral (USDC base units).
+    pub bad_debt_usdc: u64,
     pub status_changed_at: i64,
     /// Devnet replay only: the fake feed price (USD x 1e8) and when it was written.
     pub replay_price_e8: u64,

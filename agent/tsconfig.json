@@ -4,5 +4,14 @@
     "outDir": "dist",
     "rootDir": "src"
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  "exclude": [
+    "src/adapters/ensv2.ts",
+    "src/adapters/hcs.ts",
+    "src/adapters/mirrorNode.ts",
+    "src/adapters/saucerswapV2.ts",
+    "src/adapters/saucerswapV3.ts",
+    "src/loops/loanStore.ts",
+    "src/hcs10/**"
+  ]
 }

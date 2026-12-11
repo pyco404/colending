@@ -1,0 +1,42 @@
+{
+  "cluster": "localnet",
+  "programId": "6iPADawRVHc4WBofh4hCDxvQXLcACEtbHnubqkFqvR2",
+  "agent": "71msJk3uieXJdaj8Rn2c9tiFoAnquWZ6VjnZQeBf8NGV",
+  "model": "rules-only",
+  "ranAt": "2026-12-11T02:11:49.711Z",
+  "faucet": "4ufaQhVrMksuze8SrLcxKBaeL6dmPptQPnDwvuLqVarsqEhG25nSFDoboru9Wvv5z3qUsup3obcyXqAEBNTwMHDP",
+  "borrow": {
+    "signature": "4rzMmjwtU5BGaDXTnD47JiLxG3QrYm4P1mxZzhgBzuFDZtGeaa49dNogY5AZvZcYwjb7YDBSd5hkYrcnQ6LaNx2P",
+    "loanId": 2,
+    "approvedUsdc": 393.754,
+    "requestedUsdc": 450,
+    "collateral": 10,
+    "reasoning": "The collateral sells for $579.87 right now against an oracle value of $579.05, so it is valued at $579.05. Approved $393.75 of the $450.00 asked at 68.0% LTV."
+  },
+  "defense": {
+    "poolFactor": 0.88,
+    "forced": true,
+    "action": "PARTIAL_UNWIND",
+    "model": "operator-forced (rules-only (AI unavailable))",
+    "reasoning": "Operator-forced PARTIAL_UNWIND for the drill (no model configured).",
+    "decision": "5g5pfXqDD1m3e1vna6XcEzoWYYLqjZKojk7UCwGDqKthZkdj7dB63fhSphKWGkPjtHwB45bRa9H6kz12U37SwqGY",
+    "sales": [
+      "548zU5Z3GCN24NpUP5sHWeHvHuCBDbsGGKMASQYx68RfKYahaLzhHEWMLc1KQuBwsAb3F6fgKrRdMPcLDCFPqwci"
+    ]
+  },
+  "repay": "62ugUbVCZsaPzY7e79PH2vv1ZSGZzZfWLD33ftynTFWqHwxr49UCnYEFBU33EsMgVSjgoTSg3u734Fh8dEpcH9Gy",
+  "credit": {
+    "account": "3Er1C1pj88dJGjeMzocYXa52ZXtxxjiLof6nAkQBjcXQ",
+    "tier": "good",
+    "loansRepaid": 1,
+    "update": "4DPnVUReem6PQJkC96g4nkyA9nvBqbJEZXwbhcfaTatkQC8QWXbkafBXvpMbuTfKjpTDVAHTFpQEckeBVGwgVyDf"
+  },
+  "replay": {
+    "spike": "2qTMnRJjSFeRkMi1AvUpmYXXziSQey6iX9qXAuY3SG6HTPEGF75z8VFsF5HVDUBYfVWFvm1JDWG2n4uDCauasWyZ",
+    "outcome": "paused",
+    "approvedUsdc": 0,
+    "reasonCode": "ORACLE_EXIT_DIVERGENCE_9980049840_BPS",
+    "decision": "NM91TzbvKjnuMiqUfhCempzczhNSLBQ5MghfRuK6zoeUN9HCitNvQKSbR6iPT8yqgmTfr4nyx8j6fnSHUd8uJyg",
+    "marketPausedOnChain": true
+  }
+}

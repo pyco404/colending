@@ -1,47 +1,69 @@
-import { ethers } from "ethers";
-import { HcsAuditRecord, MarketKey, ValuationDecision } from "@ko-rema/shared";
+import { BN } from "@coral-xyz/anchor";
+import { PublicKey, SYSVAR_INSTRUCTIONS_PUBKEY, TransactionInstruction } from "@solana/web3.js";
+import {
+  createAssociatedTokenAccountIdempotentInstruction,
+  getAssociatedTokenAddressSync,
+} from "@solana/spl-token";
+import { DecisionRecord, MarketKey, ValuationDecision } from "@ko-rema/shared";
 import { AgentConfig } from "../config/env.js";
-import { EnsV2Adapter } from "../adapters/ensv2.js";
-import { HcsPublisher, PublishedHcsMessage } from "../adapters/hcs.js";
 import { MarketDataService } from "../adapters/marketData.js";
 import { StrategyAgent } from "../adapters/strategyAgent.js";
 import { evaluateLoanRequest } from "../math/valuation.js";
-import { LoanStore } from "./loanStore.js";
-import { CREDIT_TIER_LTV_ADJUST_BPS, CreditTier } from "../adapters/policy.js";
+import { CREDIT_TIER_LTV_ADJUST_BPS } from "../adapters/policy.js";
+import { Chain } from "../solana/chain.js";
+import { KoRemaAccounts } from "../solana/accounts.js";
 
-export interface UnderwriteExecutionResult {
+export class UserInputError extends Error {}
+
+export type BorrowOutcome = "approved" | "rejected" | "paused";
+
+export interface BorrowDecisionResult {
   decision: ValuationDecision;
-  hcsMessage: PublishedHcsMessage;
-  onChainTxHash: string;
-  ensMarketTxHash: string | null;
-  ensAgentTxHash: string | null;
+  outcome: BorrowOutcome;
+  /**
+   * Approved: the deposit_and_borrow transaction, decision memo first, already signed by the agent.
+   * The borrower signs and sends it; nothing moves until they do.
+   */
+  transaction?: string;
+  lastValidBlockHeight?: number;
+  /** Rejected or paused: the agent's own transaction carrying the decision memo (and the pause). */
+  signature?: string;
+  memo: string;
+  sha256: string;
+  memoIsCompact: boolean;
 }
 
+export function toPublicKey(raw: string | undefined): PublicKey | null {
+  if (!raw) return null;
+  try {
+    return new PublicKey(raw);
+  } catch {
+    return null;
+  }
+}
+
+const toRaw = (amount: number, decimals: number) => new BN(Math.floor(amount * 10 ** decimals).toString());
+
 /**
- * Loop 1 — Autonomous AI Underwriting Engine (Bounded by Deterministic Safety Invariants).
- * 1. Reads live oracle + SaucerSwap V2/V3 exit telemetry.
- * 2. Computes deterministic safety envelope (min(oracle, exit), manipulation guard, capacity).
- * 3. Invokes AI Strategy Agent to decide strategy within the safety envelope.
- * 4. Publishes full decision + strategy + telemetry to HCS BEFORE any contract call.
- * 5. Executes LoanBook.approveLoan / rejectLoan (+ pauseMarket & ENSv2 status=paused on attack).
- * 6. Updates agent.ko-rema.eth track record on ENSv2 via scoped EAC role.
+ * Loop 1: AI underwriting bounded by fixed safety rules.
+ * 1. Reads the live oracle (Pyth + exchanges) and real Jupiter quotes for the exact size.
+ * 2. Computes the safety envelope (min(oracle, exit), manipulation guard, capacity, attack-cost cap).
+ * 3. Asks the AI for a strategy inside that envelope (it can only shrink a loan).
+ * 4. Writes the decision as an SPL Memo, in the same transaction and right before the action.
+ * 5. Approve: hands the borrower a deposit_and_borrow transaction the agent has co-signed.
+ *    Reject: memo only. Manipulation: memo + pause_market.
  */
 export class UnderwritingLoop {
-  private timer: NodeJS.Timeout | null = null;
-  private processing = new Set<number>();
-  /** When the loop last looked for new loan requests (ms since epoch). */
+  /** When the agent last answered a loan request (ms since epoch). */
   lastCheckAt = 0;
   decidedCount = 0;
-  private loansUnderwrittenCount = 0;
-  private attacksBlockedCount = 0;
 
   constructor(
     private readonly config: AgentConfig,
     private readonly marketData: MarketDataService,
-    private readonly hcs: HcsPublisher,
-    private readonly ens: EnsV2Adapter,
-    private readonly strategyAgent: StrategyAgent,
-    private readonly loanStore: LoanStore
+    private readonly chain: Chain,
+    private readonly accounts: KoRemaAccounts,
+    private readonly strategyAgent: StrategyAgent
   ) {}
 
   async quoteRequest(
@@ -51,15 +73,15 @@ export class UnderwritingLoop {
     borrower?: string
   ): Promise<ValuationDecision> {
     const state = await this.marketData.loadMarketState(marketKey, [collateralAmount]);
-    const activeOpenDebtUsdc = await this.loanStore.fetchActiveDebtUsdc(marketKey);
+    const activeOpenDebtUsdc = await this.accounts.fetchActiveDebtUsdc(marketKey).catch(() => 0);
 
-    // Borrower credit lives on their ENS credit name (<addr>.borrowers.ko-rema.eth).
-    let credit: { name: string; tier: CreditTier; adjustBps: number; loansRepaid: number; loansLiquidated: number } | null = null;
-    if (borrower && ethers.isAddress(borrower)) {
+    // Borrower credit lives in their BorrowerCredit account (PDA seeded by their wallet).
+    let credit: ValuationDecision["borrowerCredit"] | null = null;
+    if (borrower && toPublicKey(borrower) && this.accounts.isReadable()) {
       try {
-        const c = await this.ens.readBorrowerCredit(borrower);
+        const c = await this.accounts.readBorrowerCredit(borrower);
         credit = {
-          name: c.name,
+          account: c.account,
           tier: c.tier,
           adjustBps: CREDIT_TIER_LTV_ADJUST_BPS[c.tier] ?? 0,
           loansRepaid: c.loansRepaid,
@@ -107,12 +129,10 @@ export class UnderwritingLoop {
       minLtvBps: this.config.risk.minLtvBps,
     });
 
-    // Apply AI agent's bounded strategy decision (can tighten LTV or downsize further, never loosen)
+    // Apply the AI's bounded strategy (it can tighten LTV or downsize further, never loosen).
     const finalApprovedUsdc = strategy.proposedApprovedUsdc;
     const finalAction =
-      strategy.strategyAction === "CIRCUIT_BREAKER_PAUSE" ||
-      strategy.strategyAction === "REJECT" ||
-      finalApprovedUsdc <= 0
+      strategy.strategyAction === "CIRCUIT_BREAKER_PAUSE" || strategy.strategyAction === "REJECT" || finalApprovedUsdc <= 0
         ? "REJECT"
         : finalApprovedUsdc < requestedUsdc
           ? "DOWNSIZE_APPROVE"
@@ -123,40 +143,36 @@ export class UnderwritingLoop {
       effectiveLtvBps: strategy.proposedLtvBps,
       approvedUsdc: finalApprovedUsdc,
       action: finalAction,
-      circuitBreakerTriggered:
-        deterministic.circuitBreakerTriggered ||
-        strategy.strategyAction === "CIRCUIT_BREAKER_PAUSE",
+      circuitBreakerTriggered: deterministic.circuitBreakerTriggered || strategy.strategyAction === "CIRCUIT_BREAKER_PAUSE",
       strategy,
       explanation: strategy.reasoning,
     };
   }
 
-  async processOnChainLoan(params: {
-    loanId: number;
-    borrower: string;
+  /** Decides a borrow request and either co-signs it, or logs the refusal (and pauses on manipulation). */
+  async processLoanRequest(params: {
     marketKey: MarketKey;
     collateralAmount: number;
     requestedUsdc: number;
-  }): Promise<UnderwriteExecutionResult> {
-    const contract = this.loanStore.requireWritableContract();
+    borrower: string;
+  }): Promise<BorrowDecisionResult> {
+    if (!this.accounts.isWritable()) {
+      throw new Error("The agent cannot sign on this deployment (SOLANA_AGENT_KEYPAIR or the deployment is missing).");
+    }
+    const borrower = toPublicKey(params.borrower);
+    if (!borrower) throw new UserInputError("That wallet address doesn't look right.");
+    const def = this.config.markets[params.marketKey];
     const state = await this.marketData.loadMarketState(params.marketKey, [params.collateralAmount]);
-    const decision = await this.quoteRequest(
-      params.marketKey,
-      params.collateralAmount,
-      params.requestedUsdc,
-      params.borrower
-    );
+    const decision = await this.quoteRequest(params.marketKey, params.collateralAmount, params.requestedUsdc, params.borrower);
+    this.lastCheckAt = Date.now();
 
-    const hcsRecord: HcsAuditRecord = {
+    const record: DecisionRecord = {
       protocol: "ko-rema",
       version: "1.0",
-      eventType: decision.circuitBreakerTriggered
-        ? "CIRCUIT_BREAKER_TRIPPED"
-        : "UNDERWRITE_DECISION",
-      market: state.def.symbol,
-      ensName: state.def.ensName,
+      eventType: decision.circuitBreakerTriggered ? "CIRCUIT_BREAKER_TRIPPED" : "UNDERWRITE_DECISION",
+      market: def.symbol,
+      account: def.account,
       timestamp: new Date().toISOString(),
-      loanId: params.loanId,
       borrower: params.borrower,
       payload: {
         action: decision.action,
@@ -172,167 +188,80 @@ export class UnderwritingLoop {
         exitQuoteSource: state.v2RouteDescription,
         oracleValueUsdc: decision.oracleValueUsdc,
         exitQuoteUsdc: decision.exitQuote.bestExitUsdc,
-        exitVenue: decision.exitQuote.venue,
         spotDivergenceBps: decision.spotDivergenceBps,
         haircutBps: decision.haircutBps,
         effectiveLtvBps: decision.effectiveLtvBps,
         liquidationCapacityUsdc: decision.liquidationCapacityUsdc,
+        attackCostUsdc: decision.attackCostUsdc,
         orderbookTelemetry: state.v3Telemetry,
         manipulationFlagged: decision.manipulationFlagged,
       },
       rationale: decision.explanation || decision.reasonCode,
     };
 
-    // Anchor decision + live numbers to Hedera Consensus Service BEFORE calling LoanBook
-    const hcsMessage = await this.hcs.publish(state.def.hcsTopicId, hcsRecord);
-    // One line per decision on the agent's own topic, so agent.ko-rema.eth has a readable track record.
-    if (this.config.agentHcsTopicId) {
-      await this.hcs
-        .publish(this.config.agentHcsTopicId, {
-          ...hcsRecord,
-          payload: {
-            action: decision.action,
-            approvedUsdc: decision.approvedUsdc,
-            requestedUsdc: decision.requestedUsdc,
-            reasonCode: decision.reasonCode,
-            marketRecord: hcsMessage.hcsRef,
-          },
-        })
-        .catch((err) => console.error("[ko-rema/loop1] Agent topic publish failed:", err));
-    }
-
-    let onChainTxHash: string;
-    let ensMarketTxHash: string | null = null;
-
-    // The public ENS counters are read after the on-chain answer, so the borrower is not kept waiting on Sepolia.
-    let prevLoans = this.loansUnderwrittenCount;
-    let prevAttacks = this.attacksBlockedCount;
-    const ensCounters = this.ens
-      .readAgentIdentity(this.config.agentEnsName)
-      .then((c) => ({ loans: Number(c.loansUnderwritten) || 0, attacks: Number(c.attacksBlocked) || 0 }))
-      .catch(() => null);
+    const market = new PublicKey(def.account);
+    const agent = this.chain.requireAgent().publicKey;
 
     if (decision.circuitBreakerTriggered) {
       this.marketData.setPaused(params.marketKey, true);
-
-      const rejTx = await contract.rejectLoan(
-        params.loanId,
-        decision.reasonCode,
-        hcsMessage.hcsRef
-      );
-      await rejTx.wait();
-
-      const pauseTx = await contract.pauseMarket(
-        state.def.tokenAddress,
-        decision.reasonCode,
-        hcsMessage.hcsRef
-      );
-      const pauseRc = await pauseTx.wait();
-      onChainTxHash = pauseRc?.hash ?? pauseTx.hash;
-
-      // Immediately flip ENSv2 market subname status=paused (gates UI borrowing directly!)
-      const ensRes = await this.ens.publishMarketRecords({
-        ensName: state.def.ensName,
-        loanbook: this.config.loanBookAddress,
-        hcsTopic: state.def.hcsTopicId,
-        haircut: `${(decision.haircutBps / 100).toFixed(2)}%`,
-        maxLTV: "0%",
-        capacity: `$${Math.round(decision.liquidationCapacityUsdc).toLocaleString("en-US")}`,
-        status: "paused",
-      });
-      ensMarketTxHash = ensRes?.txHash ?? null;
-    } else if (decision.action === "REJECT") {
-      const tx = await contract.rejectLoan(
-        params.loanId,
-        decision.reasonCode,
-        hcsMessage.hcsRef
-      );
-      const rc = await tx.wait();
-      onChainTxHash = rc?.hash ?? tx.hash;
-    } else {
-      const approvedRaw = ethers.parseUnits(decision.approvedUsdc.toFixed(6), 6);
-      const exitValRaw = ethers.parseUnits(decision.exitQuote.bestExitUsdc.toFixed(6), 6);
-      const tx = await contract.approveLoan(
-        params.loanId,
-        approvedRaw,
-        exitValRaw,
-        decision.haircutBps,
-        hcsMessage.hcsRef
-      );
-      const rc = await tx.wait();
-      onChainTxHash = rc?.hash ?? tx.hash;
-      // Open the borrower's ENS credit name (or update it) in the background.
-      this.ens
-        .recordBorrowerOutcome(params.borrower, "opened", params.loanId)
-        .catch((err) => console.error("[ko-rema/loop1] credit name update failed:", err));
+      const pauseIx = await this.chain.program.methods
+        .pauseMarket()
+        .accountsPartial({ signer: agent, config: this.chain.pda.config(), market, instructions: SYSVAR_INSTRUCTIONS_PUBKEY })
+        .instruction();
+      const sent = await this.chain.sendDecision(record, [pauseIx]);
+      this.decidedCount++;
+      return { decision, outcome: "paused", signature: sent.signature, memo: sent.memo, sha256: sent.sha256, memoIsCompact: sent.compact };
     }
 
-    const counters = await ensCounters;
-    if (counters) {
-      prevLoans = Math.max(prevLoans, counters.loans);
-      prevAttacks = Math.max(prevAttacks, counters.attacks);
-    }
-    if (decision.circuitBreakerTriggered) {
-      this.attacksBlockedCount = prevAttacks + 1;
-      this.loansUnderwrittenCount = prevLoans;
-    } else if (decision.action !== "REJECT") {
-      this.loansUnderwrittenCount = prevLoans + 1;
-      this.attacksBlockedCount = prevAttacks;
+    if (decision.action === "REJECT") {
+      const sent = await this.chain.sendDecision(record);
+      this.decidedCount++;
+      return { decision, outcome: "rejected", signature: sent.signature, memo: sent.memo, sha256: sent.sha256, memoIsCompact: sent.compact };
     }
 
-    // Update agent.ko-rema.eth ENSv2 track record via scoped EAC role
-    const agentEnsRes = await this.ens.publishAgentIdentity({
-      ensName: this.config.agentEnsName,
-      hederaAccount: this.config.hederaAccountId,
-      hcsTopic: this.config.agentHcsTopicId || state.def.hcsTopicId,
-      loansUnderwritten: String(this.loansUnderwrittenCount),
-      attacksBlocked: String(this.attacksBlockedCount),
-      badDebtUsdc: "0.00",
-      strategyModel: decision.strategy?.modelUsed || this.config.llmProvider,
-    });
-
+    // Approve: one transaction, the decision memo right before deposit_and_borrow, co-signed by the agent.
+    const collateralMint = new PublicKey(def.mint);
+    const usdcMint = new PublicKey(this.config.usdcMint);
+    const borrowerCollateral = getAssociatedTokenAddressSync(collateralMint, borrower);
+    const borrowerUsdc = getAssociatedTokenAddressSync(usdcMint, borrower);
+    const pre: TransactionInstruction[] = [
+      createAssociatedTokenAccountIdempotentInstruction(borrower, borrowerUsdc, borrower, usdcMint),
+    ];
+    const ix = await this.chain.program.methods
+      .depositAndBorrow(
+        toRaw(params.collateralAmount, def.decimals),
+        toRaw(params.requestedUsdc, 6),
+        toRaw(decision.approvedUsdc, 6),
+        toRaw(decision.exitQuote.bestExitUsdc, 6),
+        Math.max(0, Math.min(65_535, Math.round(decision.haircutBps)))
+      )
+      .accountsPartial({
+        borrower,
+        agent,
+        config: this.chain.pda.config(),
+        policy: this.chain.pda.policy(),
+        market,
+        loan: this.chain.pda.loan(market, borrower),
+        credit: this.chain.pda.credit(borrower),
+        collateralMint,
+        usdcMint,
+        collateralVault: this.chain.pda.collateralVault(market),
+        usdcVault: this.chain.pda.usdcVault(),
+        borrowerCollateral,
+        borrowerUsdc,
+        instructions: SYSVAR_INSTRUCTIONS_PUBKEY,
+      })
+      .instruction();
+    const signed = await this.chain.partiallySignedDecision(record, [ix], borrower, pre);
+    this.decidedCount++;
     return {
       decision,
-      hcsMessage,
-      onChainTxHash,
-      ensMarketTxHash,
-      ensAgentTxHash: agentEnsRes?.txHash ?? null,
+      outcome: "approved",
+      transaction: signed.transaction,
+      lastValidBlockHeight: signed.lastValidBlockHeight,
+      memo: signed.memo,
+      sha256: signed.sha256,
+      memoIsCompact: signed.compact,
     };
-  }
-
-  start(): void {
-    if (this.timer) return;
-    this.timer = setInterval(async () => {
-      if (!this.loanStore.isWritable()) return;
-      try {
-        const pending = await this.loanStore.fetchPendingLoans();
-        this.lastCheckAt = Date.now();
-        for (const loan of pending) {
-          if (this.processing.has(loan.loanId)) continue;
-          this.processing.add(loan.loanId);
-          try {
-            await this.processOnChainLoan({
-              loanId: loan.loanId,
-              borrower: loan.borrower,
-              marketKey: loan.marketKey,
-              collateralAmount: loan.collateralAmount,
-              requestedUsdc: loan.requestedUsdc,
-            });
-            this.decidedCount++;
-          } finally {
-            this.processing.delete(loan.loanId);
-          }
-        }
-      } catch (err) {
-        console.error("[ko-rema/loop1] Underwriting poll error:", err);
-      }
-    }, this.config.underwritePollMs);
-  }
-
-  stop(): void {
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
   }
 }

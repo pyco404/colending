@@ -22,7 +22,7 @@
     "dev:web": "npm --workspace=web run dev",
     "test": "npm run test:contracts && npm run test:agent",
     "build": "npm run build:shared && npm run compile:contracts && npm run build:agent && npm run build:web",
-    "build:program": "anchor build",
+    "build:program": "anchor build && node scripts/sync-idl.mjs",
     "test:program": "anchor test"
   },
   "engines": {

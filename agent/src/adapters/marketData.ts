@@ -8,12 +8,12 @@ import {
   OrderbookLevel,
 } from "../math/valuation.js";
 import { AttackCostReport, AttackCostService } from "./attackCost.js";
+import { ExchangeBookAdapter } from "./exchangeBook.js";
+import { JupiterQuoteAdapter, QuoteSample } from "./jupiter.js";
 import { OracleAdapter } from "./oracle.js";
-import { QuoteSample, SaucerSwapV2Adapter } from "./saucerswapV2.js";
-import { SaucerSwapV3Adapter } from "./saucerswapV3.js";
 
 export interface PauseReader {
-  fetchMarketPaused(collateralToken: string): Promise<boolean | null>;
+  fetchMarketPaused(marketKey: MarketKey): Promise<boolean | null>;
 }
 
 export interface LiveMarketState {
@@ -22,35 +22,43 @@ export interface LiveMarketState {
   oraclePriceUsd: number;
   oracleSource: string;
   oracleReplayActive: boolean;
+  /** Sell price per token from the smallest real Jupiter quote. */
   v2SpotPriceUsd: number;
+  /** USDC Jupiter can recover inside the slippage cap (informational depth). */
   v2ReserveUsdc: number;
   v2RouteDescription: string;
-  /** Path passed to LoanBook.liquidateChunk on the deployment network. */
-  v2SwapPathHex: string;
+  /** Lending exit order book levels. Empty on Solana: the exit is Jupiter's routes, already in the curve. */
   v3Bids: OrderbookLevel[];
   v3Telemetry: OrderbookTelemetry;
-  /** Real SaucerSwap QuoterV2 quotes this curve is built from (mainnet). */
+  /** Real Jupiter quotes this curve is built from (mainnet). */
   quoteSamples: QuoteSample[];
-  /** Live cost to fake this market's price (oracle books + pool) to the break-even point. */
+  /** Live cost to fake this market's price (oracle books + pools) to the break-even point. */
   attackCost: AttackCostReport | null;
   quoteV2AtSize: (size: number) => number;
   snapshot: MarketSnapshot;
 }
 
+/** Collateral size each market's snapshot is priced at (about $500 to $1,000 of each). */
+export const REFERENCE_COLLATERAL: Record<MarketKey, number> = {
+  sol: 10,
+  jitosol: 10,
+  jup: 3_000,
+  orca: 600,
+};
+
 /**
  * Live market state for one collateral market.
- * Oracle: an independent price (not SaucerSwap), or the testnet MockOracle only during an active replay.
- * Exit: real SaucerSwap QuoterV2 quotes on Hedera mainnet (ladder of sizes plus any exact sizes asked for),
- * combined with live SaucerSwap V3 orderbook bids.
- * Pause state: read from LoanBook on-chain, so it survives agent restarts.
+ * Oracle: Pyth and exchange spot prices (lowest of), or the devnet replay feed only during an active replay.
+ * Exit: real Jupiter quotes on Solana mainnet (ladder of sizes plus any exact sizes asked for).
+ * Pause state: read from the Market account on chain, so it survives agent restarts.
  */
 export class MarketDataService {
   private readonly pausedMarkets = new Map<MarketKey, boolean>();
 
   constructor(
     private readonly config: AgentConfig,
-    private readonly v2: SaucerSwapV2Adapter,
-    private readonly v3: SaucerSwapV3Adapter,
+    private readonly jupiter: JupiterQuoteAdapter,
+    private readonly books: ExchangeBookAdapter,
     private readonly oracle: OracleAdapter,
     private readonly pauseReader?: PauseReader,
     private readonly attackCostService?: AttackCostService
@@ -68,9 +76,8 @@ export class MarketDataService {
   private async loadAttackCost(marketKey: MarketKey): Promise<AttackCostReport | null> {
     if (!this.attackCostService) return null;
     try {
-      const hbar = await this.oracle.getIndependentPrice("hbar");
       const targetRise = 10_000 / this.ltvCeilingBps(marketKey) - 1;
-      return await this.attackCostService.getReport(marketKey, targetRise, hbar.priceUsd);
+      return await this.attackCostService.getReport(marketKey, targetRise);
     } catch (err) {
       console.error(`[ko-rema/attack-cost] ${marketKey} unavailable:`, err);
       return null;
@@ -85,15 +92,15 @@ export class MarketDataService {
     return this.pausedMarkets.get(marketKey) ?? false;
   }
 
-  private async refreshPaused(marketKey: MarketKey, token: string): Promise<void> {
+  private async refreshPaused(marketKey: MarketKey): Promise<void> {
     if (!this.pauseReader) return;
-    const onChain = await this.pauseReader.fetchMarketPaused(token);
+    const onChain = await this.pauseReader.fetchMarketPaused(marketKey);
     if (onChain !== null) this.pausedMarkets.set(marketKey, onChain);
   }
 
   /**
-   * @param opts.cleanOracle read the independent exchange price even while an attack replay is
-   *   writing to the testnet MockOracle (the scenario lab always starts from clean prices).
+   * @param opts.cleanOracle read the independent price even while an attack replay is writing to the
+   *   devnet replay feed (the scenario lab always starts from clean prices).
    */
   async loadMarketState(
     marketKey: MarketKey,
@@ -101,30 +108,26 @@ export class MarketDataService {
     opts: { cleanOracle?: boolean } = {}
   ): Promise<LiveMarketState> {
     const def = this.config.markets[marketKey];
+    const referenceCollateral = REFERENCE_COLLATERAL[marketKey];
 
-    const [oracleReading, v2Cal, v3Snap, , attackCost] = await Promise.all([
-      opts.cleanOracle
-        ? this.oracle.getIndependentPrice(marketKey)
-        : this.oracle.getPrice(marketKey, def.tokenAddress),
-      this.v2.calibrateLiveMarket(marketKey, def.tokenAddress),
-      this.v3.fetchOrderbookSnapshot(def.symbol),
-      this.refreshPaused(marketKey, def.tokenAddress),
+    const [oracleReading, telemetry, , attackCost, cleanPrice] = await Promise.all([
+      opts.cleanOracle ? this.oracle.getIndependentPrice(marketKey) : this.oracle.getPrice(marketKey),
+      this.books.telemetry(marketKey),
+      this.refreshPaused(marketKey),
       this.loadAttackCost(marketKey),
+      // Quote sizes are set from a real price, never from a replayed fake one.
+      this.oracle.getIndependentPrice(marketKey).then((r) => r.priceUsd).catch(() => 0),
     ]);
 
-    const referenceCollateral = marketKey === "sauce" ? 10_000 : 1_000;
-    const quoted = await this.v2.buildQuotedCurve(marketKey, v2Cal, [
-      referenceCollateral,
-      ...exactSizes,
-    ]);
+    const quoted = await this.jupiter.buildQuotedCurve(
+      marketKey,
+      cleanPrice || oracleReading.priceUsd,
+      [referenceCollateral, ...exactSizes],
+      referenceCollateral
+    );
     const quoteV2AtSize = quoted.curve;
-    const smallest = quoted.samples[0];
-    const v2SpotPriceUsd = smallest ? smallest.usdcOut / smallest.size : v2Cal.spotPriceUsd;
-    const bestRoute =
-      quoted.samples.find((s) => Math.abs(s.size - referenceCollateral) < 1e-9)?.route ??
-      smallest?.route ??
-      v2Cal.routeDescription;
-    const routeDescription = `${bestRoute} via QuoterV2`;
+    const routeDescription = quoted.routeDescription;
+    const v3Bids: OrderbookLevel[] = [];
 
     const sampleDecision = evaluateLoanRequest({
       marketKey,
@@ -139,35 +142,28 @@ export class MarketDataService {
         liquidationThresholdBps: def.liquidationThresholdBps,
       },
       quoteV2AtSize,
-      v3Bids: v3Snap.bids,
+      v3Bids,
       v2RouteDescription: routeDescription,
       attackCostUsdc: attackCost?.totalCostUsd,
     });
 
-    const exitQuote = computeExitQuote(quoteV2AtSize, v3Snap.bids, referenceCollateral, routeDescription);
-    const capacity = computeLiquidationCapacityUsdc(
-      quoteV2AtSize,
-      v3Snap.bids,
-      this.config.risk.maxSlippageBps,
-      referenceCollateral
-    );
+    const exitQuote = computeExitQuote(quoteV2AtSize, v3Bids, referenceCollateral, routeDescription);
+    const capacity = computeLiquidationCapacityUsdc(quoteV2AtSize, v3Bids, this.config.risk.maxSlippageBps, referenceCollateral);
 
     const status: MarketStatus =
       this.isPaused(marketKey) || sampleDecision.manipulationFlagged
         ? "paused"
-        : sampleDecision.effectiveLtvBps <
-            this.ltvCeilingBps(marketKey) - 300
+        : sampleDecision.effectiveLtvBps < this.ltvCeilingBps(marketKey) - 300
           ? "tightened"
           : "active";
 
     const snapshot: MarketSnapshot = {
       key: def.key,
       symbol: def.symbol,
-      tokenId: def.tokenId,
-      tokenAddress: def.tokenAddress,
+      mainnetMint: def.mainnetMint,
+      mint: def.mint,
       decimals: def.decimals,
-      ensName: def.ensName,
-      hcsTopicId: def.hcsTopicId,
+      account: def.account,
       status,
       oraclePriceUsd: oracleReading.priceUsd,
       oracleSource: oracleReading.source,
@@ -178,11 +174,11 @@ export class MarketDataService {
       maxLtvBps: sampleDecision.effectiveLtvBps,
       liquidationCapacityUsdc: capacity.capacityUsdc,
       maxLoanCapUsdc: def.hardCapUsdc,
-      v2DepthUsdc: v2Cal.impliedReserveUsdc,
-      v3BidDepthUsdc: v3Snap.telemetry.bidDepthUsdc,
+      v2DepthUsdc: capacity.capacityUsdc,
+      v3BidDepthUsdc: telemetry.bidDepthUsdc,
       attackCostUsd: attackCost?.totalCostUsd,
       attackCostIsLowerBound: attackCost?.isLowerBound,
-      orderbookTelemetry: v3Snap.telemetry,
+      orderbookTelemetry: telemetry,
       updatedAt: new Date().toISOString(),
     };
 
@@ -192,12 +188,11 @@ export class MarketDataService {
       oraclePriceUsd: oracleReading.priceUsd,
       oracleSource: oracleReading.source,
       oracleReplayActive: oracleReading.replayActive,
-      v2SpotPriceUsd,
-      v2ReserveUsdc: v2Cal.impliedReserveUsdc,
+      v2SpotPriceUsd: quoted.spotPriceUsd,
+      v2ReserveUsdc: capacity.capacityUsdc,
       v2RouteDescription: routeDescription,
-      v2SwapPathHex: v2Cal.swapPathHex,
-      v3Bids: v3Snap.bids,
-      v3Telemetry: v3Snap.telemetry,
+      v3Bids,
+      v3Telemetry: telemetry,
       quoteSamples: quoted.samples,
       attackCost,
       quoteV2AtSize,
