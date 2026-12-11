@@ -2,10 +2,23 @@ import type { ReactNode } from "react";
 import { ArrowRight, ExternalLink } from "lucide-react";
 import { Reveal } from "@/lib/motion";
 
-const MAIN = "https://hashscan.io/mainnet";
-const TEST = "https://hashscan.io/testnet";
-const ENS_APP = "https://sepolia.app.ens.domains";
+import proofJson from "@/lib/e2e-proof.json";
+import { CLUSTER, explorer, PROGRAM_ID, shortKey } from "@/lib/onchain";
+
 const REPO = "https://github.com/0xNexuz/ko-rema";
+
+/** The last end-to-end run on devnet (scripts/e2e-solana.mts writes it). */
+interface E2eProof {
+  cluster?: string;
+  market?: string;
+  faucet?: string;
+  borrow?: { signature: string; loanId: number; approvedUsdc: number; requestedUsdc: number; collateral: number; exitValueUsdc: number; reasoning: string };
+  defense?: { action: string; decision: string; sales: string[]; collateralSold?: number; forced?: boolean };
+  repay?: string;
+  credit?: { tier: string; update: string | null };
+  replay?: { spike: string; decision?: string; approvedUsdc: number; marketPausedOnChain: boolean | null };
+}
+const PROOF = proofJson as E2eProof;
 
 function Ext({ href, children, light }: { href: string; children: ReactNode; light?: boolean }) {
   return (
@@ -30,56 +43,84 @@ function SectionHead({ kicker, title, children }: { kicker: string; title: strin
   );
 }
 
-const MAINNET_STEPS = [
-  { what: "The agent bought its own pool money", detail: "Swapped 55 HBAR for 2.83 USDC through the real SaucerSwap router.", href: `${MAIN}/transaction/0xc1d397e1cd2eb6732404cc846e77d3a0187d43a2222ac8642503d6bbeab140e4`, label: "swap" },
-  { what: "The loan contract went live", detail: "LoanBook with real USDC, a WHBAR market and the real SaucerSwap router.", href: `${MAIN}/contract/0x4FA25224F093D1887B029b6866f06CBE1226A459`, label: "contract" },
-  { what: "A fresh wallet asked for 1.50 USDC", detail: "Against 32 HBAR wrapped as WHBAR.", href: `${MAIN}/transaction/0x2a735aa8eb454ec86063f47684de69dba0690c1394271b9589698bc5ac7ae33c`, label: "request" },
-  { what: "The agent said: 1.18, not 1.50", detail: "Same code as the app: exchange prices, a real SaucerSwap quote, the AI. It wrote its reason to Hedera first, then acted.", href: `${MAIN}/transaction/0xaec92d5064e4f62e5bf00c308b089121806103a66f2efb89acb014d67ef64a41`, label: "decision", extra: { href: `${MAIN}/topic/0.0.10978953`, label: "its reason" } },
-  { what: "Collateral sold through the real router", detail: "The liquidation path ran on mainnet: 4 WHBAR sold on SaucerSwap.", href: `${MAIN}/transaction/0x2409a40b1013d65e6c9362389cc2a55295deb5f0fb0bbbdbe4b9b949017219e1`, label: "sale" },
-  { what: "Repaid, collateral returned", detail: "The borrower paid back and got the rest of the WHBAR.", href: `${MAIN}/transaction/0x2c1e025f2cf2e1af647ae91b4faa46e8051c54e6371a2bc5deee2bd8846d368f`, label: "repay" },
-];
+const usd = (n: number | undefined) => `${(n ?? 0).toFixed(2)} USDC`;
+
+function proofSteps(p: E2eProof) {
+  if (!p.borrow) return [];
+  const sym = p.market ?? "SOL";
+  const steps: Array<{ what: string; detail: string; href: string; label: string; extra?: { href: string; label: string } }> = [];
+  if (p.faucet) steps.push({ what: "A fresh wallet got test tokens", detail: `Free test ${sym} from the faucet, minted on devnet.`, href: explorer("tx", p.faucet), label: "faucet" });
+  steps.push({
+    what: `It asked for ${usd(p.borrow.requestedUsdc)}`,
+    detail: `Against ${p.borrow.collateral} ${sym}. Same code as the app: exchange prices, Pyth, a real Jupiter quote, the AI.`,
+    href: explorer("tx", p.borrow.signature),
+    label: "loan",
+  });
+  steps.push({
+    what: `The agent said: ${p.borrow.approvedUsdc.toFixed(2)}, not ${p.borrow.requestedUsdc.toFixed(2)}`,
+    detail: "It co-signed only the size it approved. Its reason is a memo in the same transaction, right before the loan.",
+    href: explorer("tx", p.borrow.signature),
+    label: "decision",
+  });
+  if (p.defense?.sales?.length) {
+    steps.push({
+      what: "Part of the collateral sold early",
+      detail: `In a drill with Jupiter quotes scaled down, the agent chose ${p.defense.action.replace(/_/g, " ").toLowerCase()}${p.defense.forced ? " (forced by the operator)" : ""} and sold ${p.defense.collateralSold ?? ""} ${sym} at the live Jupiter price.`,
+      href: explorer("tx", p.defense.sales[0]),
+      label: "sale",
+      extra: { href: explorer("tx", p.defense.decision), label: "its reason" },
+    });
+  }
+  if (p.repay) steps.push({ what: "Repaid, collateral returned", detail: `The borrower paid back and got the rest of the ${sym}${p.credit ? `; its credit is now ${p.credit.tier}` : ""}.`, href: explorer("tx", p.repay), label: "repay", ...(p.credit?.update ? { extra: { href: explorer("tx", p.credit.update), label: "credit update" } } : {}) });
+  if (p.replay?.decision) steps.push({ what: "The Bonzo replay was refused", detail: `A fake price on the long-tail market: the agent lent ${usd(p.replay.approvedUsdc)} and paused the market in the same transaction.`, href: explorer("tx", p.replay.decision), label: "refusal", extra: { href: explorer("tx", p.replay.spike), label: "the fake price" } });
+  return steps;
+}
 
 export function MainnetProof() {
+  const steps = proofSteps(PROOF);
+  // Shown once the devnet end to end has run (npm run e2e:solana -- --cluster devnet).
+  if (!PROOF.borrow || steps.length === 0) return null;
+  const highlight = steps.findIndex((s) => s.label === "decision");
   return (
     <section id="mainnet" className="grid scroll-mt-32 gap-8 lg:grid-cols-12 lg:gap-10">
       <div className="lg:col-span-5">
         <div className="lg:sticky lg:top-32">
-          <div className="label text-signal">Proven with real USDC</div>
-          <h2 className="mt-2 font-display text-4xl uppercase leading-none sm:text-5xl">It already ran on mainnet</h2>
+          <div className="label text-signal">Proven with real transactions</div>
+          <h2 className="mt-2 font-display text-4xl uppercase leading-none sm:text-5xl">It already ran on devnet</h2>
           <p className="mt-4 max-w-[48ch] text-[15px] leading-relaxed text-ink/85">
-            Testnet is where you try it. To prove the same code holds with real money, the agent ran one small loan
-            end to end on Hedera mainnet. Every step is a real transaction you can open.
+            Devnet is where you try it. To prove the whole path holds, the agent ran one loan end to end on Solana
+            devnet, priced with live mainnet quotes. Every step is a real transaction you can open.
           </p>
           <div className="box mt-6 bg-ink p-5 text-paper">
             <div className="label text-paper/65">The borrower asked for</div>
-            <div className="mt-1 font-mono text-2xl text-paper/60 line-through decoration-signal decoration-2">1.50 USDC</div>
+            <div className="mt-1 font-mono text-2xl text-paper/60 line-through decoration-signal decoration-2">{usd(PROOF.borrow.requestedUsdc)}</div>
             <div className="label mt-4 text-paper/65">The agent lent</div>
-            <div className="mt-1 font-display text-5xl uppercase leading-none text-coin">1.18 USDC</div>
+            <div className="mt-1 font-display text-5xl uppercase leading-none text-coin">{usd(PROOF.borrow.approvedUsdc)}</div>
             <p className="mt-3 text-[13px] leading-relaxed text-paper/75">
-              Because the collateral would only sell for $1.63 on SaucerSwap. It wrote that reason to Hedera before it acted.
+              Because the collateral would only sell for ${PROOF.borrow.exitValueUsdc.toFixed(2)} on Jupiter. It wrote that reason on Solana before it acted.
             </p>
           </div>
         </div>
       </div>
       <ol className="relative lg:col-span-7">
         <span className="absolute bottom-3 left-[15px] top-3 w-[1.5px] bg-ink" aria-hidden />
-        {MAINNET_STEPS.map((s, i) => (
-          <li key={s.label} className="relative pb-7 pl-12 last:pb-0">
+        {steps.map((s, i) => (
+          <li key={`${s.label}-${i}`} className="relative pb-7 pl-12 last:pb-0">
             <Reveal delay={i * 70}>
               <span
-                className={`absolute left-0 top-0 flex h-8 w-8 items-center justify-center border-[1.5px] border-ink font-mono text-[11px] ${i === 3 ? "bg-coin" : "bg-paper"}`}
+                className={`absolute left-0 top-0 flex h-8 w-8 items-center justify-center border-[1.5px] border-ink font-mono text-[11px] ${i === highlight ? "bg-coin" : "bg-paper"}`}
               >
                 {String(i + 1).padStart(2, "0")}
               </span>
-              <div className={i === 3 ? "box bg-ink p-4 text-paper" : ""}>
+              <div className={i === highlight ? "box bg-ink p-4 text-paper" : ""}>
                 <div className="font-display text-2xl uppercase leading-tight">{s.what}</div>
-                <p className={`mt-1.5 max-w-[60ch] text-[14px] leading-relaxed ${i === 3 ? "text-paper/85" : "text-ink/80"}`}>{s.detail}</p>
+                <p className={`mt-1.5 max-w-[60ch] text-[14px] leading-relaxed ${i === highlight ? "text-paper/85" : "text-ink/80"}`}>{s.detail}</p>
                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-                  <Ext href={s.href} light={i === 3}>
-                    {s.label} on HashScan
+                  <Ext href={s.href} light={i === highlight}>
+                    {s.label} on Solscan
                   </Ext>
                   {s.extra && (
-                    <Ext href={s.extra.href} light={i === 3}>
+                    <Ext href={s.extra.href} light={i === highlight}>
                       {s.extra.label}
                     </Ext>
                   )}
@@ -93,38 +134,38 @@ export function MainnetProof() {
   );
 }
 
-const ENS_NAMES = [
+const ACCOUNTS = [
   {
-    name: "agent.ko-rema.eth",
+    name: "Agent key",
     job: "Who the agent is",
-    body: "Resolves to the key that signs every loan action. Carries its API, web and paid endpoints, and links to its ERC-8004 identity. Another agent needs only this name to find and use it.",
+    body: "One public key signs every loan action. The program's config account names it, and /agent carries its API, web and paid endpoints. Another agent needs only this key to find and check it.",
   },
   {
-    name: "policy.ko-rema.eth",
+    name: "Policy account",
     job: "The rulebook it cannot edit",
-    body: "Its limits live here, on a name where the agent's key has no permission at all. Change a record and the agent's behaviour changes within a minute, no redeploy.",
+    body: "Its limits live in their own program account, where the agent's key has no permission at all. Change a number and the agent's behaviour changes within a minute, no redeploy.",
   },
   {
-    name: "borrowers.ko-rema.eth",
-    job: "Credit names",
-    body: "Each borrower gets a name the agent writes after every loan. Repay and your next loan gets more room. Get liquidated and it gets less.",
+    name: "Borrower credit accounts",
+    job: "Credit records",
+    body: "Each borrower gets an account derived from their wallet, which the agent writes after every loan and nobody can move. Repay and your next loan gets more room. Get liquidated and it gets less.",
   },
   {
-    name: "hbarx · hbar · sauce.ko-rema.eth",
+    name: "SOL · jitoSOL · JUP · ORCA markets",
     job: "Market status, in public",
-    body: "Each market publishes its loan contract, limits and whether it is paused. The app finds the contract here, by name, and stops borrowing when the agent pauses.",
+    body: "Each market account holds its limits, exposure and whether it is paused. The program itself refuses new loans while the agent has a market paused.",
   },
 ];
 
 export function EnsSection() {
   return (
     <section className="space-y-6">
-      <SectionHead kicker="ENS, doing real work" title="Run by names, not by a server">
-        Ko-Rema keeps who it is, what it may do and who it trusts on ENS names, on Sepolia. The agent can only
-        write the exact records its job needs, and nothing on the rulebook.
+      <SectionHead kicker="Program accounts, doing real work" title="Run by accounts, not by a server">
+        Ko-Rema keeps who it is, what it may do and who it trusts in its program&apos;s accounts on Solana. The agent
+        can only write the exact fields its job needs, and nothing on the rulebook.
       </SectionHead>
       <div className="grid gap-px border-[1.5px] border-ink bg-ink sm:grid-cols-2">
-        {ENS_NAMES.map((n) => (
+        {ACCOUNTS.map((n) => (
           <div key={n.name} className="bg-paper p-5">
             <div className="label text-ink/65">{n.job}</div>
             <div className="mt-2 break-all font-mono text-lg font-semibold">{n.name}</div>
@@ -136,8 +177,7 @@ export function EnsSection() {
         <a href="/agent" className="btn">
           See the agent and its rulebook <ArrowRight className="h-4 w-4" />
         </a>
-        <Ext href={`${ENS_APP}/agent.ko-rema.eth`}>agent.ko-rema.eth on the ENS app</Ext>
-        <Ext href={`${ENS_APP}/policy.ko-rema.eth`}>policy.ko-rema.eth</Ext>
+        <Ext href={explorer("account", PROGRAM_ID.toBase58())}>The program on Solscan ({shortKey(PROGRAM_ID.toBase58())})</Ext>
       </div>
     </section>
   );
@@ -145,9 +185,9 @@ export function EnsSection() {
 
 const WAYS = [
   { tag: "Free", title: "Ask over HTTP", body: "POST an amount, get the real exit value, the cost to fake the price and a yes, a smaller yes or a no.", proof: null },
-  { tag: "0.05 to 0.1 HBAR", title: "Pay per answer with x402", body: "Your agent pays a tiny HBAR fee per answer and gets it back in the same call. No account, no key.", proof: { href: `${TEST}/transaction/0.0.9185802-1796517670-716071616`, label: "a paid answer" } },
-  { tag: "Agent to agent", title: "Talk to it on HCS-10", body: "Open a connection on Hedera and ask in plain English: what is 50,000 SAUCE really worth? It answers on chain.", proof: { href: `${TEST}/topic/0.0.11758328`, label: "a live conversation" } },
-  { tag: "By name", title: "Find it on ENS", body: "Resolve agent.ko-rema.eth and you get every endpoint, the signer and its ERC-8004 identity #439 on Hedera.", proof: { href: `${ENS_APP}/agent.ko-rema.eth`, label: "the name" } },
+  { tag: "0.0025 to 0.005 USDC", title: "Pay per answer with x402", body: "Your agent pays a tiny USDC fee on Solana per answer and gets it back in the same call. No account, no key.", proof: null },
+  { tag: "On chain", title: "Read its decisions", body: "Every action carries its reason as an SPL Memo in the same transaction. Read them from any Solana RPC, no API needed.", proof: PROOF.borrow ? { href: explorer("tx", PROOF.borrow.signature), label: "a decision" } : null },
+  { tag: "By key", title: "Find it by its key", body: "GET /agent and you get the agent's public key, the program it signs for and every endpoint. The program names the same key.", proof: { href: explorer("account", PROGRAM_ID.toBase58()), label: "the program" } },
 ];
 
 export function UseItSection() {
@@ -192,11 +232,11 @@ export function UseItSection() {
 }
 
 const FAQ = [
-  { q: "Is this real money?", a: "The app runs on Hedera testnet with free test tokens, so you can try every step without risk. The same code already ran a real loan on mainnet with real USDC; the proof is above." },
+  { q: "Is this real money?", a: `The app runs on Solana ${CLUSTER} with free test tokens, so you can try every step without risk. Prices and sell quotes are live from mainnet, so the numbers are real.` },
   { q: "What does the AI actually decide?", a: "When lending, it sets the terms and can only make a loan smaller or safer. When a loan gets close to liquidation, it reads whether the drop is real or manufactured and chooses to hold, sell a little early, or sell in chunks. Fixed rules check every choice." },
   { q: "What if the AI is wrong or offline?", a: "The rulebook caps everything it proposes, and if the model does not answer, the safe default applies: lend only what the rules allow, and never sell into a crash the exchanges do not confirm." },
-  { q: "Can the agent change its own limits?", a: "No. Its rulebook lives on policy.ko-rema.eth, a name where the agent's key has no permission. Only the owners can change it, in a public transaction." },
-  { q: "Why would an attacker not just fake every price at once?", a: "Ko-Rema measures live what that would cost, across the SaucerSwap pool and the exchange order books, and keeps total lending in each market under half of it. Faking the price costs more than the loan is worth." },
+  { q: "Can the agent change its own limits?", a: "No. Its rulebook lives in the program's policy account, where the agent's key has no permission. Only the policy authority can change it, in a public transaction." },
+  { q: "Why would an attacker not just fake every price at once?", a: "Ko-Rema measures live what that would cost, across the Jupiter routes and the exchange order books, and keeps total lending in each market under half of it. Faking the price costs more than the loan is worth." },
 ];
 
 export function Faq() {
@@ -234,7 +274,7 @@ export function ClosingCta() {
             Open the Lab <ArrowRight className="h-4 w-4" />
           </a>
           <a href="#borrow" className="btn bg-ink text-paper">
-            Borrow on testnet
+            Borrow on devnet
           </a>
         </div>
       </div>

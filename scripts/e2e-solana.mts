@@ -97,7 +97,18 @@ const loanAccount = chain.pda.loan(new PublicKey(def.account), borrower.publicKe
 let loans = await accounts.fetchAllLoans(borrower.publicKey.toBase58());
 let loan = loans.find((l) => l.account === loanAccount.toBase58())!;
 log(`borrow: loan #${loan.loanId} ${loan.principalUsdc} USDC, health ${loan.healthBps / 10_000} ${link(borrowSig)}`);
-proof.borrow = { signature: borrowSig, loanId: loan.loanId, approvedUsdc: loan.principalUsdc, requestedUsdc: ask, collateral, reasoning: answer.decision.explanation };
+proof.market = def.symbol;
+proof.borrower = borrower.publicKey.toBase58();
+proof.borrow = {
+  signature: borrowSig,
+  loanId: loan.loanId,
+  approvedUsdc: loan.principalUsdc,
+  requestedUsdc: ask,
+  collateral,
+  exitValueUsdc: answer.decision.exitQuote.bestExitUsdc,
+  oracleValueUsdc: answer.decision.oracleValueUsdc,
+  reasoning: answer.decision.explanation,
+};
 
 // 3. Defense drill -> partial unwind.
 const poolFactor = Number(arg("pool-factor") ?? 0.88);
@@ -108,7 +119,7 @@ for (const s of drill.sale?.signatures ?? []) log(`  sale ${link(s)}`);
 loans = await accounts.fetchAllLoans(borrower.publicKey.toBase58());
 loan = loans.find((l) => l.account === loanAccount.toBase58())!;
 log(`after: ${loan.status}, ${loan.collateralAmount} ${def.symbol} left, debt ${loan.totalDebtUsdc} USDC`);
-proof.defense = { poolFactor, forced: Boolean(force), action: drill.decision.action, model: drill.decision.modelUsed, reasoning: drill.decision.reasoning, decision: drill.decisionSignature, sales: drill.sale?.signatures ?? [] };
+proof.defense = { poolFactor, forced: Boolean(force), action: drill.decision.action, model: drill.decision.modelUsed, reasoning: drill.decision.reasoning, decision: drill.decisionSignature, sales: drill.sale?.signatures ?? [], collateralSold: drill.sale?.collateralSold ?? 0 };
 
 // 4. Repay.
 if (loan.status === "ACTIVE") {
@@ -161,4 +172,10 @@ if (!process.argv.includes("--skip-replay")) {
 const out = path.join(ROOT, "deployments", `${cluster}-e2e.json`);
 fs.writeFileSync(out, JSON.stringify(proof, null, 2) + "\n");
 log(`wrote ${out}`);
+if (cluster === "devnet") {
+  // The landing page shows this run as its proof.
+  const webProof = path.join(ROOT, "web/src/lib/e2e-proof.json");
+  fs.writeFileSync(webProof, JSON.stringify(proof, null, 2) + "\n");
+  log(`wrote ${webProof}`);
+}
 process.exit(0);

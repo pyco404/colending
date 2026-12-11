@@ -1,17 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ethers } from "ethers";
+import { PublicKey, Transaction } from "@solana/web3.js";
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { RefreshCw } from "lucide-react";
-import { EnrichedPosition, ERC20_MINIMAL_ABI, LOAN_BOOK_ABI } from "@ko-rema/shared";
+import { EnrichedPosition } from "@ko-rema/shared";
 import { fetchPositions } from "@/lib/api";
 import { useWallet } from "@/components/WalletProvider";
-import { ENS_ROOT_DOMAIN, resolveMarketFromEnsV2 } from "@/lib/ensv2";
+import { buildRepayIx, explorer, PDA, shortKey, tokenBalance, readConfigAccount } from "@/lib/onchain";
 import { Notice, PageHeader } from "@/components/ui";
 import { PixelAgent, PixelWindow } from "@/components/art/PixelAgent";
 
 export default function PositionsPage() {
-  const { address, signer, connectHashPack } = useWallet();
+  const { address, sendTransaction, connectWallet } = useWallet();
   const [positions, setPositions] = useState<EnrichedPosition[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -35,43 +36,41 @@ export default function PositionsPage() {
   }, [load]);
 
   async function handleRepayOnChain(pos: EnrichedPosition) {
-    if (!signer || !address) {
-      await connectHashPack();
+    if (!sendTransaction || !address) {
+      await connectWallet();
       return;
     }
-    // The LoanBook address comes from the market's ENS record, like the borrow page.
-    let loanBookAddress = "";
-    try {
-      loanBookAddress = (await resolveMarketFromEnsV2(`${pos.marketKey}.${ENS_ROOT_DOMAIN}`)).loanbook;
-    } catch {
-      loanBookAddress = "";
-    }
-    if (!loanBookAddress || !ethers.isAddress(loanBookAddress)) {
-      setError(`Couldn't find the loan contract in ${pos.marketKey}.${ENS_ROOT_DOMAIN} just now. Please try again.`);
+    if (pos.borrower !== address) {
+      setError("Only the wallet that borrowed can repay this loan. Connect that wallet and try again.");
       return;
     }
 
     setRepayingId(pos.loanId);
     setError(null);
     try {
-      const loanBook = new ethers.Contract(loanBookAddress, LOAN_BOOK_ABI, signer);
-      const usdcAddr: string = await loanBook.usdc();
-      const [, , totalDue]: [bigint, bigint, bigint] = await loanBook.getTotalDebt(pos.loanId);
-
-      const usdc = new ethers.Contract(usdcAddr, ERC20_MINIMAL_ABI, signer);
-      const approveAmount = totalDue + 5_000n;
-      const allowance: bigint = await usdc.allowance(address, loanBookAddress);
-      if (allowance < approveAmount) {
-        await (await usdc.approve(loanBookAddress, approveAmount)).wait();
+      // Principal plus interest to this second; a little margin for the seconds until it lands.
+      const { usdcMint } = await readConfigAccount();
+      const have = await tokenBalance(address, usdcMint, 6);
+      if (have < pos.totalDebtUsdc + 0.001) {
+        setError(`You need ${pos.totalDebtUsdc.toFixed(4)} USDC to repay and hold ${have.toFixed(4)}. Get test tokens on the Borrow page, then try again.`);
+        return;
       }
-      await (await loanBook.repayLoan(pos.loanId)).wait();
+      const owner = new PublicKey(address);
+      const mint = new PublicKey(pos.collateralMint);
+      const market = PDA.market(mint);
+      const tx = new Transaction().add(
+        createAssociatedTokenAccountIdempotentInstruction(owner, getAssociatedTokenAddressSync(mint, owner), owner, mint),
+        await buildRepayIx(address, market.toBase58(), pos.collateralMint)
+      );
+      tx.feePayer = owner;
+      await sendTransaction(tx);
       await load();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(
-        /reject|denied|4001/i.test(msg)
+        /reject|denied|4001|cancel/i.test(msg)
           ? "You cancelled the repayment in your wallet."
-          : "The repayment didn't go through. Check you hold enough USDC and testnet HBAR, then try again."
+          : "The repayment didn't go through. Check you hold enough USDC and a little test SOL for fees, then try again."
       );
     } finally {
       setRepayingId(null);
@@ -82,12 +81,12 @@ export default function PositionsPage() {
     <div className="space-y-8">
       <PageHeader
         code="KR—03"
-        meta="Read from LoanBook.sol"
+        meta="Read from the Ko-Rema program"
         title="Open"
         outline="positions"
         action={<RefreshButton onClick={load} loading={loading} />}
       >
-        Every loan on the book, repriced continuously against real SaucerSwap V2/V3 exit
+        Every loan on the book, repriced continuously against real Jupiter exit
         liquidity. Health is measured against the exit value, not the oracle.
       </PageHeader>
 
@@ -132,8 +131,8 @@ export default function PositionsPage() {
                   <Cell label="Exit health">
                     <Health pos={pos} />
                   </Cell>
-                  <Cell label="HCS proof">
-                    <span className="break-all text-xs">{pos.hcsRef || "—"}</span>
+                  <Cell label="Loan account">
+                    <LoanLink account={pos.account} />
                   </Cell>
                 </dl>
                 {pos.status === "ACTIVE" && (
@@ -161,7 +160,7 @@ export default function PositionsPage() {
                   <th className="px-4 py-3.5 font-medium">Debt (USDC)</th>
                   <th className="px-4 py-3.5 font-medium">Exit vs oracle value</th>
                   <th className="px-4 py-3.5 font-medium">Exit health</th>
-                  <th className="px-4 py-3.5 font-medium">HCS proof</th>
+                  <th className="px-4 py-3.5 font-medium">Loan account</th>
                   <th className="px-4 py-3.5 text-right font-medium">Action</th>
                 </tr>
               </thead>
@@ -189,7 +188,7 @@ export default function PositionsPage() {
                     <td className="px-4 py-4">
                       <Health pos={pos} />
                     </td>
-                    <td className="px-4 py-4 text-xs text-ink/75">{pos.hcsRef || "—"}</td>
+                    <td className="px-4 py-4 text-xs text-ink/75"><LoanLink account={pos.account} /></td>
                     <td className="px-4 py-4 text-right">
                       {pos.status === "ACTIVE" && (
                         <button
@@ -235,4 +234,13 @@ function Health({ pos }: { pos: EnrichedPosition }) {
   const tone =
     pos.exitHealthFactor < 1.05 ? "chip-stop" : pos.exitHealthFactor < 1.25 ? "chip-warn" : "chip-ok";
   return <span className={`chip !text-xs ${tone}`}>{pos.exitHealthFactor.toFixed(2)}x</span>;
+}
+
+function LoanLink({ account }: { account: string }) {
+  if (!account) return <span className="break-all text-xs">—</span>;
+  return (
+    <a href={explorer("account", account)} target="_blank" rel="noreferrer" className="break-all text-xs underline underline-offset-4 hover:text-signal">
+      {shortKey(account)}
+    </a>
+  );
 }

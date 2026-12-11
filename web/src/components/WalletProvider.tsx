@@ -1,110 +1,120 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useState } from "react";
-import { ethers } from "ethers";
+import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { ConnectionProvider, WalletProvider as AdapterProvider, useWallet as useAdapterWallet } from "@solana/wallet-adapter-react";
+import { WalletReadyState } from "@solana/wallet-adapter-base";
+import { PhantomWalletAdapter } from "@solana/wallet-adapter-phantom";
+import { SolflareWalletAdapter } from "@solana/wallet-adapter-solflare";
+import { Transaction, VersionedTransaction } from "@solana/web3.js";
+import { getConnection, RPC_URL } from "@/lib/onchain";
+
+type AnyTx = Transaction | VersionedTransaction;
 
 interface WalletState {
   address: string | null;
   providerLabel: string | null;
-  signer: ethers.JsonRpcSigner | null;
   connecting: boolean;
   error: string | null;
-  connectHashPack: () => Promise<void>;
+  /** Connects Phantom if installed, else Solflare (which also has a web wallet). */
+  connectWallet: () => Promise<void>;
+  /** Signs with the connected wallet (adds the borrower's signature to a co-signed transaction). */
+  signTransaction: (<T extends AnyTx>(tx: T) => Promise<T>) | null;
+  /** Signs, sends and confirms a transaction the wallet pays for. Returns the signature. */
+  sendTransaction: ((tx: Transaction) => Promise<string>) | null;
   disconnect: () => void;
 }
 
 const WalletContext = createContext<WalletState>({
   address: null,
   providerLabel: null,
-  signer: null,
   connecting: false,
   error: null,
-  connectHashPack: async () => {},
+  connectWallet: async () => {},
+  signTransaction: null,
+  sendTransaction: null,
   disconnect: () => {},
 });
 
-declare global {
-  interface Window {
-    ethereum?: ethers.Eip1193Provider & {
-      isHashPack?: boolean;
-    };
-  }
-}
-
-export function WalletProvider({ children }: { children: React.ReactNode }) {
-  const [address, setAddress] = useState<string | null>(null);
-  const [providerLabel, setProviderLabel] = useState<string | null>(null);
-  const [signer, setSigner] = useState<ethers.JsonRpcSigner | null>(null);
-  const [connecting, setConnecting] = useState(false);
+function Bridge({ children }: { children: React.ReactNode }) {
+  const w = useAdapterWallet();
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  const connectHashPack = useCallback(async () => {
-    setConnecting(true);
+  const connectWallet = useCallback(async () => {
+    setBusy(true);
     setError(null);
     try {
-      if (typeof window === "undefined" || !window.ethereum) {
-        throw new Error("NO_WALLET");
-      }
-      const browserProvider = new ethers.BrowserProvider(window.ethereum);
-      await browserProvider.send("eth_requestAccounts", []);
-      // Ko-Rema runs on Hedera Testnet (chain 296). Switch, or add it if the wallet doesn't know it.
-      try {
-        await browserProvider.send("wallet_switchEthereumChain", [{ chainId: "0x128" }]);
-      } catch {
-        try {
-          await browserProvider.send("wallet_addEthereumChain", [
-            {
-              chainId: "0x128",
-              chainName: "Hedera Testnet",
-              nativeCurrency: { name: "HBAR", symbol: "HBAR", decimals: 18 },
-              rpcUrls: ["https://testnet.hashio.io/api"],
-              blockExplorerUrls: ["https://hashscan.io/testnet"],
-            },
-          ]);
-        } catch {
-          // HashPack handles networks itself; carry on.
-        }
-      }
-      const activeSigner = await browserProvider.getSigner();
-      const addr = await activeSigner.getAddress();
-      setSigner(activeSigner);
-      setAddress(addr);
-      setProviderLabel(window.ethereum.isHashPack ? "HashPack" : "Hedera EVM");
+      const installed = w.wallets.filter((x) => x.readyState === WalletReadyState.Installed);
+      const pick =
+        installed.find((x) => x.adapter.name === "Phantom") ??
+        installed.find((x) => x.adapter.name === "Solflare") ??
+        installed[0] ??
+        w.wallets.find((x) => x.adapter.name === "Solflare");
+      if (!pick) throw new Error("NO_WALLET");
+      // Connect through the adapter directly so the click itself opens the wallet.
+      if (w.wallet?.adapter.name !== pick.adapter.name) w.select(pick.adapter.name);
+      await pick.adapter.connect();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
       setError(
-        msg === "NO_WALLET"
-          ? "No wallet found. Install MetaMask or HashPack, then try again."
-          : /reject|denied|4001/i.test(msg)
+        msg.includes("NO_WALLET")
+          ? "No wallet found. Install Phantom or Solflare, then try again."
+          : /reject|denied|4001|cancel/i.test(msg)
             ? "You cancelled the wallet connection."
             : "Your wallet didn't connect. Please try again."
       );
     } finally {
-      setConnecting(false);
+      setBusy(false);
     }
-  }, []);
+  }, [w]);
+
+  const address = w.publicKey?.toBase58() ?? null;
+  const signTransaction = useMemo(() => (w.signTransaction ? (<T extends AnyTx>(tx: T) => w.signTransaction!(tx)) : null), [w.signTransaction]);
+  const sendTransaction = useMemo(
+    () =>
+      w.publicKey && w.sendTransaction
+        ? async (tx: Transaction) => {
+            const connection = getConnection();
+            const sig = await w.sendTransaction(tx, connection);
+            const latest = await connection.getLatestBlockhash("confirmed");
+            await connection.confirmTransaction({ signature: sig, ...latest }, "confirmed");
+            return sig;
+          }
+        : null,
+    [w]
+  );
 
   const disconnect = useCallback(() => {
-    setAddress(null);
-    setProviderLabel(null);
-    setSigner(null);
     setError(null);
-  }, []);
+    w.disconnect().catch(() => {});
+  }, [w]);
 
   return (
     <WalletContext.Provider
       value={{
         address,
-        providerLabel,
-        signer,
-        connecting,
+        providerLabel: w.wallet?.adapter.name ?? null,
+        connecting: busy || w.connecting,
         error,
-        connectHashPack,
+        connectWallet,
+        signTransaction,
+        sendTransaction,
         disconnect,
       }}
     >
       {children}
     </WalletContext.Provider>
+  );
+}
+
+export function WalletProvider({ children }: { children: React.ReactNode }) {
+  const wallets = useMemo(() => [new PhantomWalletAdapter(), new SolflareWalletAdapter()], []);
+  return (
+    <ConnectionProvider endpoint={RPC_URL}>
+      <AdapterProvider wallets={wallets} autoConnect>
+        <Bridge>{children}</Bridge>
+      </AdapterProvider>
+    </ConnectionProvider>
   );
 }
 

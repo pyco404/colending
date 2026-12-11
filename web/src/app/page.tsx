@@ -1,17 +1,20 @@
 "use client";
 
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { ethers } from "ethers";
+import { Transaction } from "@solana/web3.js";
 import { ArrowRight, Check, ExternalLink, Loader2 } from "lucide-react";
+import { MARKET_KEYS, MarketKey, SOLANA_MARKETS, ValuationDecision } from "@ko-rema/shared";
 import {
-  ERC20_MINIMAL_ABI,
-  LOAN_BOOK_ABI,
-  MarketEnsRecords,
-  MarketKey,
-  ValuationDecision,
-} from "@ko-rema/shared";
-import { fetchMarkets, fetchPositions, fetchQuote, MarketWithEns, requestFaucet, startAttackReplay } from "@/lib/api";
-import { ENS_ROOT_DOMAIN, resolveMarketFromEnsV2 } from "@/lib/ensv2";
+  fetchMarkets,
+  fetchPositions,
+  fetchQuote,
+  fetchReplay,
+  MarketWithAccount,
+  requestBorrow,
+  requestFaucet,
+  startAttackReplay,
+} from "@/lib/api";
+import { CLUSTER, explorer, getConnection, MarketAccountView, readMarketAccount, shortKey, tokenBalance } from "@/lib/onchain";
 import { reasonSentence, verdictHeadline } from "@/lib/plain";
 import { useWallet } from "@/components/WalletProvider";
 import { ExitSheet } from "@/components/art/ExitSheet";
@@ -22,64 +25,74 @@ import { ClosingCta, EnsSection, Faq, MainnetProof, UseItSection } from "@/compo
 import { Corners, DataBox, Notice } from "@/components/ui";
 import { Reveal } from "@/lib/motion";
 
-const MARKET_KEYS: MarketKey[] = ["hbarx", "hbar", "sauce"];
-const HASHSCAN = "https://hashscan.io/testnet";
+/** A sensible first ask per market (prices differ by orders of magnitude). */
+const DEFAULT_ASK: Record<MarketKey, { collateral: string; usdc: string }> = {
+  sol: { collateral: "10", usdc: "300" },
+  jitosol: { collateral: "10", usdc: "400" },
+  jup: { collateral: "3000", usdc: "300" },
+  orca: { collateral: "600", usdc: "200" },
+};
 
 /** Turns wallet and chain errors into one plain sentence for the page. */
 function plainTxError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   if (/user (rejected|denied)|ACTION_REJECTED|4001/i.test(msg)) return "You cancelled the request in your wallet.";
   if (/insufficient (funds|balance)|INSUFFICIENT_PAYER_BALANCE/i.test(msg)) {
-    return "Your wallet doesn't have enough testnet HBAR for gas. Get test tokens first.";
+    return "Your wallet doesn't have enough devnet SOL for fees. Get test tokens first.";
   }
   if (/MarketPaused/i.test(msg)) return "This market is paused right now, so new loans can't be opened.";
-  if (/TransferFailed|transfer amount exceeds|balance/i.test(msg)) {
+  if (/blockhash|expired|BlockheightExceeded/i.test(msg)) return "The agent's approval expired before it was signed. Ask again.";
+  if (/TransferFailed|transfer amount exceeds|insufficient funds|balance|0x1\b/i.test(msg)) {
     return "Your wallet doesn't hold enough of this collateral. Get test tokens first.";
   }
-  if (/network|chain|296/i.test(msg)) return "Switch your wallet to Hedera Testnet and try again.";
+  if (/network|cluster|genesis/i.test(msg)) return `Switch your wallet to Solana ${CLUSTER} and try again.`;
   return "The request didn't go through. Please try again.";
 }
 
 const THINKING = [
   "Asking Coinbase, KuCoin, Gate and MEXC for the price",
-  "Asking SaucerSwap what your amount really sells for",
+  "Asking Jupiter what your amount really sells for",
   "Working out what it would cost to fake this price",
-  "Checking your credit name on ENS",
+  "Checking your credit account on Solana",
   "The AI is choosing terms inside the rulebook",
 ];
 
-type LoanStage = "approve" | "request" | "deciding" | "approved" | "rejected" | "failed";
+/** request: the agent decides. approve: you sign in your wallet. deciding: confirming on Solana. */
+type LoanStage = "request" | "approve" | "deciding" | "approved" | "rejected" | "failed";
 interface LoanTrack {
   stage: LoanStage;
   symbol: string;
   collateral: string;
-  approveTx?: string;
-  requestTx?: string;
+  /** The loan transaction (decision memo + deposit_and_borrow), once sent. */
+  borrowTx?: string;
   loanId?: number;
   approvedUsdc?: number;
-  hcsRef?: string;
+  /** The transaction holding the agent's reason (the loan itself, or the refusal memo). */
+  reasonTx?: string;
   message?: string;
 }
 
 type ReplayStage = "starting" | "waiting" | "refused" | "failed";
 interface ReplayTrack {
   stage: ReplayStage;
-  loanId?: number;
+  id?: string;
+  market?: string;
+  collateral?: number;
+  requestedUsdc?: number;
   spikeTx?: string;
-  requestTx?: string;
-  hcsRef?: string;
+  reasonTx?: string;
   message?: string;
 }
 
 export default function BorrowPage() {
-  const { address, signer, error: walletError, connectHashPack } = useWallet();
-  const [markets, setMarkets] = useState<MarketWithEns[]>([]);
-  const [marketKey, setMarketKey] = useState<MarketKey>("hbarx");
-  const [ensDirectRecord, setEnsDirectRecord] = useState<MarketEnsRecords | null>(null);
-  const [ensResolveError, setEnsResolveError] = useState<string | null>(null);
+  const { address, signTransaction, error: walletError, connectWallet } = useWallet();
+  const [markets, setMarkets] = useState<MarketWithAccount[]>([]);
+  const [marketKey, setMarketKey] = useState<MarketKey>("sol");
+  const [marketAccount, setMarketAccount] = useState<MarketAccountView | null>(null);
+  const [accountReadError, setAccountReadError] = useState<string | null>(null);
 
-  const [collateralAmount, setCollateralAmount] = useState<string>("2000");
-  const [requestedUsdc, setRequestedUsdc] = useState<string>("120");
+  const [collateralAmount, setCollateralAmount] = useState<string>(DEFAULT_ASK.sol.collateral);
+  const [requestedUsdc, setRequestedUsdc] = useState<string>(DEFAULT_ASK.sol.usdc);
   const [decision, setDecision] = useState<ValuationDecision | null>(null);
   const [loadingQuote, setLoadingQuote] = useState(false);
   const [thinkStep, setThinkStep] = useState(0);
@@ -92,19 +105,21 @@ export default function BorrowPage() {
   const [replay, setReplay] = useState<ReplayTrack | null>(null);
   const loanRef = useRef<HTMLDivElement>(null);
 
-  const selectedEnsName = `${marketKey}.${ENS_ROOT_DOMAIN}`;
-  const sym = marketKey.toUpperCase();
+  const sym = SOLANA_MARKETS[marketKey].symbol;
+  const selectedAccount = markets.find((m) => m.key === marketKey)?.account ?? "";
 
-  const loadDirectEns = useCallback(async () => {
+  // The market's own account on Solana, read in the browser: the pause switch the program enforces.
+  const loadMarketAccount = useCallback(async () => {
+    if (!selectedAccount) return;
     try {
-      const rec = await resolveMarketFromEnsV2(selectedEnsName);
-      setEnsDirectRecord(rec);
-      setEnsResolveError(null);
+      const rec = await readMarketAccount(selectedAccount);
+      setMarketAccount(rec);
+      setAccountReadError(null);
     } catch {
-      setEnsDirectRecord((prev) => (prev?.ensName === selectedEnsName ? prev : null));
-      setEnsResolveError(`Couldn't read ${selectedEnsName} from ENS just now.`);
+      setMarketAccount((prev) => (prev?.account === selectedAccount ? prev : null));
+      setAccountReadError(`Couldn't read the ${sym} market account from Solana just now.`)
     }
-  }, [selectedEnsName]);
+  }, [selectedAccount, sym]);
 
   const loadMarkets = useCallback(async () => {
     try {
@@ -142,19 +157,19 @@ export default function BorrowPage() {
   }, [marketKey, collateralAmount, requestedUsdc, address]);
 
   useEffect(() => {
-    loadDirectEns();
-  }, [loadDirectEns]);
+    loadMarketAccount();
+  }, [loadMarketAccount]);
   useEffect(() => {
     loadMarkets();
   }, [loadMarkets]);
   useEffect(() => {
     const t = setInterval(() => {
       if (document.visibilityState !== "visible") return;
-      loadDirectEns();
+      loadMarketAccount();
       loadMarkets();
     }, 10_000);
     return () => clearInterval(t);
-  }, [loadDirectEns, loadMarkets]);
+  }, [loadMarketAccount, loadMarkets]);
   useEffect(() => {
     const t = setTimeout(refreshQuote, 350);
     return () => clearTimeout(t);
@@ -169,137 +184,115 @@ export default function BorrowPage() {
   }, [loadingQuote]);
 
   const activeMarket = markets.find((m) => m.key === marketKey);
-  const ensPaused = ensDirectRecord?.status === "paused";
-  const discoveredLoanBook = ensDirectRecord?.loanbook || "";
+  const marketPaused = (marketAccount?.account === selectedAccount ? marketAccount?.status : activeMarket?.status) === "paused";
 
   const loadBalance = useCallback(async () => {
-    if (!signer || !address || !activeMarket) {
+    if (!address || !activeMarket?.mint) {
       setBalance(null);
       return;
     }
     try {
-      // Read through the provider, not the signer: a brand new Hedera wallet has no account yet,
-      // and a call sent "from" it fails until it first receives HBAR.
-      const token = new ethers.Contract(activeMarket.tokenAddress, ERC20_MINIMAL_ABI, signer.provider);
-      const raw: bigint = await token.balanceOf(address);
-      setBalance(Number(ethers.formatUnits(raw, activeMarket.decimals)));
+      setBalance(await tokenBalance(address, activeMarket.mint, activeMarket.decimals));
     } catch {
       setBalance((prev) => prev ?? 0);
     }
-  }, [signer, address, activeMarket]);
+  }, [address, activeMarket]);
 
   useEffect(() => {
     loadBalance();
   }, [loadBalance]);
 
-  // Follow a submitted loan until the agent has decided on chain.
-  useEffect(() => {
-    if (!loan || loan.stage !== "deciding" || !address) return;
-    let alive = true;
-    const t = setInterval(async () => {
-      try {
-        const res = await fetchPositions(address);
-        const p = res.positions.find((x) => x.loanId === loan.loanId);
-        if (!alive || !p || p.status === "PENDING" || p.status === "NONE") return;
-        if (p.status === "REJECTED") {
-          setLoan((l) => l && { ...l, stage: "rejected", hcsRef: p.hcsRef });
-        } else {
-          setLoan((l) => l && { ...l, stage: "approved", approvedUsdc: p.principalUsdc, hcsRef: p.hcsRef });
-          loadBalance();
-        }
-      } catch {
-        /* keep polling */
-      }
-    }, 4000);
-    return () => {
-      alive = false;
-      clearInterval(t);
-    };
-  }, [loan, address, loadBalance]);
-
   // Follow the replayed attack until the agent has refused it.
   useEffect(() => {
-    if (!replay || replay.stage !== "waiting" || replay.loanId == null) return;
+    if (!replay || replay.stage !== "waiting" || !replay.id) return;
     let alive = true;
     const t = setInterval(async () => {
       try {
-        const res = await fetchPositions();
-        const p = res.positions.find((x) => x.loanId === replay.loanId);
-        if (!alive || !p || p.status === "PENDING" || p.status === "NONE") return;
-        setReplay((r) => r && { ...r, stage: "refused", hcsRef: p.hcsRef });
+        const r = await fetchReplay(replay.id!);
+        if (!alive || r.stage === "waiting") return;
+        setReplay((cur) =>
+          cur && {
+            ...cur,
+            stage: r.stage === "refused" ? "refused" : "failed",
+            reasonTx: r.decisionSignature,
+            message: r.message,
+          }
+        );
+        if (r.stage === "refused") loadMarketAccount();
       } catch {
         /* keep polling */
       }
-    }, 4000);
+    }, 3000);
     return () => {
       alive = false;
       clearInterval(t);
     };
-  }, [replay]);
+  }, [replay, loadMarketAccount]);
 
   async function handleOnChainRequest() {
-    if (ensPaused) return;
-    if (!signer || !address) {
-      await connectHashPack();
+    if (marketPaused) return;
+    if (!signTransaction || !address) {
+      await connectWallet();
       return;
     }
-    // The loan contract comes from the market's ENS name. If the background read has not landed yet,
-    // read it now (with a couple of retries) instead of failing the click.
-    let loanBookAddr = discoveredLoanBook;
-    for (let i = 0; (!loanBookAddr || loanBookAddr === ethers.ZeroAddress) && i < 3; i++) {
-      try {
-        const rec = await resolveMarketFromEnsV2(selectedEnsName);
-        loanBookAddr = rec.loanbook || "";
-        setEnsDirectRecord(rec);
-      } catch {
-        await new Promise((z) => setTimeout(z, 1500));
-      }
-    }
-    if (!loanBookAddr || loanBookAddr === ethers.ZeroAddress || !activeMarket) {
-      setLoan({ stage: "failed", symbol: sym, collateral: collateralAmount, message: "We could not read the market from ENS just now. Try again in a few seconds." });
+    if (!activeMarket) {
+      setLoan({ stage: "failed", symbol: sym, collateral: collateralAmount, message: "We could not read the market just now. Try again in a few seconds." });
       return;
     }
-    const base: LoanTrack = { stage: "approve", symbol: sym, collateral: collateralAmount };
+    const base: LoanTrack = { stage: "request", symbol: sym, collateral: collateralAmount };
     setLoan(base);
     setTimeout(() => loanRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
     try {
-      const colRaw = ethers.parseUnits(collateralAmount, activeMarket.decimals);
-      const reqRaw = ethers.parseUnits(requestedUsdc, 6);
-      const token = new ethers.Contract(activeMarket.tokenAddress, ERC20_MINIMAL_ABI, signer);
-      const allowance: bigint = await token.allowance(address, loanBookAddr);
-      let approveTx: string | undefined;
-      if (allowance < colRaw) {
-        const tx = await token.approve(loanBookAddr, colRaw);
-        await tx.wait();
-        approveTx = tx.hash;
+      // 1. The agent decides. Approved: it returns the loan transaction, co-signed for the size it approved.
+      const answer = await requestBorrow({
+        marketKey,
+        collateralAmount: Number(collateralAmount),
+        requestedUsdc: Number(requestedUsdc),
+        borrower: address,
+      });
+      setDecision(answer.decision);
+      if (answer.outcome !== "approved" || !answer.transaction) {
+        setLoan({ ...base, stage: "rejected", reasonTx: answer.signature });
+        if (answer.outcome === "paused") loadMarketAccount();
+        return;
       }
-      setLoan({ ...base, stage: "request", approveTx });
-      const loanBook = new ethers.Contract(loanBookAddr, LOAN_BOOK_ABI, signer);
-      const reqTx = await loanBook.requestLoan(activeMarket.tokenAddress, colRaw, reqRaw);
-      const rc = await reqTx.wait();
-      let loanId: number | undefined;
-      for (const log of rc?.logs ?? []) {
-        try {
-          const parsed = loanBook.interface.parseLog(log);
-          if (parsed?.name === "LoanRequested") loanId = Number(parsed.args.loanId);
-        } catch {
-          /* other contract's log */
-        }
-      }
-      setLoan({ ...base, stage: "deciding", approveTx, requestTx: rc?.hash ?? reqTx.hash, loanId });
+      // 2. You sign: your collateral goes into the program's vault, the USDC comes to you.
+      setLoan({ ...base, stage: "approve", approvedUsdc: answer.decision.approvedUsdc });
+      const tx = Transaction.from(Uint8Array.from(atob(answer.transaction), (c) => c.charCodeAt(0)));
+      const signed = await signTransaction(tx);
+      setLoan({ ...base, stage: "deciding", approvedUsdc: answer.decision.approvedUsdc });
+      // 3. Send and confirm.
+      const connection = getConnection();
+      const sig = await connection.sendRawTransaction(signed.serialize());
+      setLoan({ ...base, stage: "deciding", approvedUsdc: answer.decision.approvedUsdc, borrowTx: sig });
+      const latest = await connection.getLatestBlockhash("confirmed");
+      const res = await connection.confirmTransaction(
+        { signature: sig, blockhash: tx.recentBlockhash!, lastValidBlockHeight: answer.lastValidBlockHeight ?? latest.lastValidBlockHeight },
+        "confirmed"
+      );
+      if (res.value.err) throw new Error(JSON.stringify(res.value.err));
+      const mine = await fetchPositions(address).catch(() => null);
+      const pos = mine?.positions.find((p) => p.marketKey === marketKey && p.status === "ACTIVE");
+      setLoan({
+        ...base,
+        stage: "approved",
+        approvedUsdc: pos?.principalUsdc ?? answer.decision.approvedUsdc,
+        loanId: pos?.loanId,
+        borrowTx: sig,
+        reasonTx: sig,
+      });
       loadBalance();
+      loadMarkets();
     } catch (err) {
-      setLoan({ ...base, stage: "failed", message: plainTxError(err) });
+      setLoan((l) => ({ ...(l ?? base), stage: "failed", message: plainTxError(err) }));
     }
   }
 
   /** Reads the wallet's balance of the selected collateral straight from the chain, or null if it can't. */
   async function readBalance(): Promise<number | null> {
-    if (!signer || !address || !activeMarket) return null;
+    if (!address || !activeMarket?.mint) return null;
     try {
-      const token = new ethers.Contract(activeMarket.tokenAddress, ERC20_MINIMAL_ABI, signer.provider);
-      const raw: bigint = await token.balanceOf(address);
-      return Number(ethers.formatUnits(raw, activeMarket.decimals));
+      return await tokenBalance(address, activeMarket.mint, activeMarket.decimals);
     } catch {
       return null;
     }
@@ -307,7 +300,7 @@ export default function BorrowPage() {
 
   async function handleFaucet() {
     if (!address) {
-      await connectHashPack();
+      await connectWallet();
       return;
     }
     setFaucetBusy(true);
@@ -317,7 +310,7 @@ export default function BorrowPage() {
       const r = await requestFaucet({ address, marketKey });
       setFaucetNote({
         ok: true,
-        text: `${r.amount.toLocaleString("en-US")} test ${r.symbol}${r.gasHbar > 0 ? ` and ${r.gasHbar} HBAR for gas` : ""} are in your wallet. Now ask for a loan below.`,
+        text: `${r.amount.toLocaleString("en-US")} test ${r.symbol}${r.usdc > 0 ? `, ${r.usdc} test USDC for interest` : ""}${r.gasSol > 0 ? ` and ${r.gasSol} SOL for fees` : ""} are in your wallet. Now ask for a loan below.`,
       });
       [3000, 7000, 12000].forEach((ms) => setTimeout(loadBalance, ms));
     } catch (err) {
@@ -333,7 +326,7 @@ export default function BorrowPage() {
         setBalance(after);
         setFaucetNote({
           ok: true,
-          text: `${Math.round(after - before).toLocaleString("en-US")} test ${sym} are in your wallet, with a little HBAR for gas. Now ask for a loan below.`,
+          text: `${Math.round(after - before).toLocaleString("en-US")} test ${sym} are in your wallet, with a little SOL for fees. Now ask for a loan below.`,
         });
       } else {
         setFaucetNote({ ok: false, text: err instanceof Error ? err.message : "Please try again in a minute." });
@@ -347,7 +340,16 @@ export default function BorrowPage() {
     setReplay({ stage: "starting" });
     try {
       const r = await startAttackReplay();
-      setReplay({ stage: "waiting", loanId: r.loanId, spikeTx: r.oracleSpikeTxHash, requestTx: r.requestLoanTxHash });
+      setReplay({
+        stage: r.stage === "waiting" ? "waiting" : r.stage === "refused" ? "refused" : "failed",
+        id: r.id,
+        market: r.market,
+        collateral: r.collateral,
+        requestedUsdc: r.requestedUsdc,
+        spikeTx: r.spikeSignature,
+        reasonTx: r.decisionSignature,
+        message: r.message,
+      });
     } catch (err) {
       setReplay({ stage: "failed", message: err instanceof Error ? err.message : "Please try again in a minute." });
     }
@@ -389,7 +391,7 @@ export default function BorrowPage() {
             <span>Autonomous credit agent</span>
             <span className="inline-flex items-center gap-2 text-signal">
               <span className="h-2 w-2 bg-signal" />
-              Rulebook on ENS
+              Rulebook on Solana
             </span>
           </div>
 
@@ -415,10 +417,10 @@ export default function BorrowPage() {
             className="fade-up mt-7 max-w-[58ch] text-base leading-relaxed text-ink/85 sm:text-[17px]"
             style={{ ["--d" as string]: "500ms" }}
           >
-            An oracle can lie. A market can&apos;t. Ko-Rema lends USDC against HBARX, HBAR and
-            SAUCE, and values that collateral at what it would actually sell for on SaucerSwap
+            An oracle can lie. A market can&apos;t. Ko-Rema lends USDC against SOL, jitoSOL, JUP and
+            ORCA, and values that collateral at what it would actually sell for on Jupiter
             right now. An AI agent sets the terms inside fixed safety limits and writes every
-            decision to Hedera before it acts.
+            decision to Solana before it acts.
           </p>
 
           <div
@@ -426,8 +428,8 @@ export default function BorrowPage() {
             style={{ ["--d" as string]: "650ms" }}
           >
             <DataBox label="Collateral value" value="min(oracle, exit)" />
-            <DataBox label="Decision log" value="Hedera HCS" />
-            <DataBox label="Circuit breaker" value={ENS_ROOT_DOMAIN} invert />
+            <DataBox label="Decision log" value="SPL Memo" />
+            <DataBox label="Circuit breaker" value="Market PDA" invert />
           </div>
 
           <div
@@ -470,7 +472,7 @@ export default function BorrowPage() {
         <AgentActivity />
       </Reveal>
 
-      {ensPaused && (
+      {marketPaused && (
         <div role="alert" className="box fade-up overflow-hidden bg-signal text-paper">
           <div className="hazard hazard-slide h-3 w-full text-ink" aria-hidden />
           <div className="flex items-start gap-4 p-4 sm:p-5">
@@ -478,8 +480,8 @@ export default function BorrowPage() {
             <div>
               <div className="font-display text-3xl uppercase leading-none sm:text-4xl">{sym} is paused.</div>
               <p className="mt-2 max-w-[70ch] text-[15px] leading-relaxed">
-                The agent saw a price it did not trust and switched {sym} off, on the loan contract and on
-                its ENS name {selectedEnsName}. It reopens by itself once the prices agree again. Pick another
+                The agent saw a price it did not trust and switched {sym} off in its market account on
+                Solana, which the program enforces. It reopens by itself once the prices agree again. Pick another
                 market to borrow now.
               </p>
             </div>
@@ -499,8 +501,8 @@ export default function BorrowPage() {
 
       <section id="borrow" className="scroll-mt-32 space-y-5">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b-[1.5px] border-ink pb-3">
-          <h2 className="font-display text-4xl uppercase leading-none sm:text-5xl">Borrow on testnet</h2>
-          <span className="label text-ink/70">Free test tokens. Real agent. Real Hedera transactions.</span>
+          <h2 className="font-display text-4xl uppercase leading-none sm:text-5xl">Borrow on {CLUSTER}</h2>
+          <span className="label text-ink/70">Free test tokens. Real agent. Real Solana transactions.</span>
         </div>
 
         <ol className="grid grid-cols-2 gap-px border-[1.5px] border-ink bg-ink sm:grid-cols-4">
@@ -517,7 +519,7 @@ export default function BorrowPage() {
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Left: what you put in */}
           <div className="box space-y-5 bg-paper p-5 sm:p-6 lg:col-span-5">
-            <div className="grid grid-cols-3" role="radiogroup" aria-label="Collateral market">
+            <div className="grid grid-cols-4" role="radiogroup" aria-label="Collateral market">
               {MARKET_KEYS.map((k) => {
                 const m = markets.find((x) => x.key === k);
                 const selected = marketKey === k;
@@ -530,6 +532,8 @@ export default function BorrowPage() {
                     onClick={() => {
                       if (k !== marketKey) {
                         setMarketKey(k);
+                        setCollateralAmount(DEFAULT_ASK[k].collateral);
+                        setRequestedUsdc(DEFAULT_ASK[k].usdc);
                         setDecision(null);
                         setFaucetNote(null);
                       }
@@ -538,7 +542,7 @@ export default function BorrowPage() {
                       selected ? "bg-ink text-paper" : "bg-paper hover:bg-paperDeep"
                     }`}
                   >
-                    <div className="font-display text-xl uppercase leading-none">{k.toUpperCase()}</div>
+                    <div className="font-display text-xl uppercase leading-none">{SOLANA_MARKETS[k].symbol}</div>
                     <div className={`mt-1.5 font-mono text-[11px] ${selected ? "text-paper/75" : "text-ink/65"}`}>
                       {m ? `$${m.exitPriceUsd.toFixed(4)}` : "loading..."}
                     </div>
@@ -551,8 +555,8 @@ export default function BorrowPage() {
             <div className="border-[1.5px] border-ink p-4">
               {!address ? (
                 <>
-                  <p className="text-[14px] leading-relaxed">Connect any EVM wallet on Hedera Testnet. You get free test tokens next.</p>
-                  <button onClick={() => connectHashPack()} className="btn btn-borrow mt-3 w-full !py-3">
+                  <p className="text-[14px] leading-relaxed">Connect Phantom or Solflare on Solana {CLUSTER}. You get free test tokens next.</p>
+                  <button onClick={() => connectWallet()} className="btn btn-borrow mt-3 w-full !py-3">
                     Connect wallet <ArrowRight className="h-4 w-4" />
                   </button>
                 </>
@@ -618,8 +622,8 @@ export default function BorrowPage() {
             </div>
 
             {address && (hasTokens || loan) && (
-            <button onClick={handleOnChainRequest} disabled={ensPaused || loan?.stage === "approve" || loan?.stage === "request"} className="btn btn-borrow w-full !py-3.5">
-              {ensPaused ? (
+            <button onClick={handleOnChainRequest} disabled={marketPaused || loan?.stage === "approve" || loan?.stage === "request"} className="btn btn-borrow w-full !py-3.5">
+              {marketPaused ? (
                 `${sym} is paused`
               ) : !address ? (
                 "Connect wallet to borrow"
@@ -642,10 +646,11 @@ export default function BorrowPage() {
             )}
 
             <p className="font-mono text-[11px] leading-relaxed text-ink/65">
-              Market rules read live from <span className="text-ink">{selectedEnsName}</span> on ENS:{" "}
-              {ensDirectRecord
-                ? `${ensDirectRecord.status === "paused" ? "paused" : "open"}, loans up to ${ensDirectRecord.maxLTV || "?"} of value, decisions logged to Hedera topic ${ensDirectRecord.hcsTopic || "?"}.`
-                : ensResolveError || "reading..."}
+              Market rules read live from the <span className="text-ink">{sym}</span> market account{" "}
+              <span className="text-ink">{shortKey(selectedAccount)}</span> on Solana:{" "}
+              {marketAccount && marketAccount.account === selectedAccount
+                ? `${marketAccount.status === "paused" ? "paused" : "open"}, loans up to ${activeMarket ? `${(activeMarket.maxLtvBps / 100).toFixed(1)}%` : "?"} of value, $${Math.round(marketAccount.exposureUsdc).toLocaleString("en-US")} lent of a $${marketAccount.exposureCapUsdc > 0 ? Math.round(marketAccount.exposureCapUsdc).toLocaleString("en-US") : "—"} cap.`
+                : accountReadError || "reading..."}
             </p>
           </div>
 
@@ -653,12 +658,12 @@ export default function BorrowPage() {
           <div className="blueprint box relative p-5 sm:p-6 lg:col-span-7">
             <div className="flex flex-wrap items-end justify-between gap-2 border-b border-white/50 pb-4">
               <h3 className="font-display text-3xl uppercase leading-none">The agent&apos;s answer</h3>
-              <span className="font-mono text-[11px] text-white/75">agent.{ENS_ROOT_DOMAIN}</span>
+              <span className="font-mono text-[11px] text-white/75">ko-rema agent</span>
             </div>
 
             <div className="mt-5 flex items-end gap-3 sm:gap-4">
               <PixelAgent mood={mood} lens className="h-16 w-auto shrink-0 sm:h-20" />
-              <PixelWindow title={`agent.${ENS_ROOT_DOMAIN}`} mood={mood} className="min-w-0 flex-1">
+              <PixelWindow title="ko-rema agent" mood={mood} className="min-w-0 flex-1">
                 <span aria-live="polite">{headline}</span>
               </PixelWindow>
             </div>
@@ -680,7 +685,7 @@ export default function BorrowPage() {
 
                 <dl className="mt-5 grid gap-px border border-white/60 bg-white/60 sm:grid-cols-2 sm:[&>*:last-child:nth-child(odd)]:col-span-2">
                   <Fact k="Price on the exchanges" v={`${formatUnitPrice(decision.oraclePriceUsd)} per ${decision.collateralSymbol}`} />
-                  <Fact k="What it sells for on SaucerSwap" v={`${formatUnitPrice(decision.exitQuote.effectiveExitPriceUsd)} per ${decision.collateralSymbol}`} />
+                  <Fact k="What it sells for on Jupiter" v={`${formatUnitPrice(decision.exitQuote.effectiveExitPriceUsd)} per ${decision.collateralSymbol}`} />
                   {typeof decision.attackCostUsdc === "number" && (
                     <Fact
                       k="Cost to fake this price"
@@ -689,9 +694,9 @@ export default function BorrowPage() {
                   )}
                   {decision.borrowerCredit && (
                     <Fact
-                      k="Your credit name on ENS"
+                      k="Your credit account"
                       v={`${decision.borrowerCredit.tier}${decision.borrowerCredit.adjustBps !== 0 ? ` (${decision.borrowerCredit.adjustBps > 0 ? "+" : ""}${(decision.borrowerCredit.adjustBps / 100).toFixed(1)}% LTV)` : ""}`}
-                      note={decision.borrowerCredit.name}
+                      note={decision.borrowerCredit.account}
                     />
                   )}
                 </dl>
@@ -717,7 +722,7 @@ export default function BorrowPage() {
                     note={`${formatUnitPrice(decision.oraclePriceUsd)} per ${decision.collateralSymbol}`}
                   />
                   <ValueBar
-                    label="Value if sold on SaucerSwap now"
+                    label="Value if sold on Jupiter now"
                     value={decision.exitQuote.bestExitUsdc}
                     max={Math.max(decision.oracleValueUsdc, decision.exitQuote.bestExitUsdc)}
                     used={decision.exitQuote.bestExitUsdc < decision.oracleValueUsdc}
@@ -746,9 +751,9 @@ export default function BorrowPage() {
           <div className="label text-signal">July 2026: $9M lost on Hedera</div>
           <h2 className="font-display text-4xl uppercase leading-none">Watch it stop the Bonzo attack</h2>
           <p className="text-[15px] leading-relaxed text-ink/85">
-            An attacker put up about $3 of SAUCE, pushed a fake price into the oracle and borrowed millions
-            against it. Press the button and the same attack runs for real on Hedera testnet: a fake price
-            goes into the oracle, then someone asks for $500 against 250 SAUCE. No wallet needed.
+            An attacker put up about $3 of a thin token, pushed a fake price into the oracle and borrowed millions
+            against it. Press the button and the same attack runs for real on Solana {CLUSTER}: a fake price
+            goes into the oracle, then someone asks for $500 against 3 ORCA. No wallet needed.
           </p>
           <button id="replay-btn" onClick={handleReplay} disabled={replay?.stage === "starting" || replay?.stage === "waiting"} className="btn btn-borrow w-full !py-3">
             {replay?.stage === "starting" ? (
@@ -769,8 +774,8 @@ export default function BorrowPage() {
             <div className="flex h-full items-center gap-4">
               <PixelAgent mood="idle" className="h-16 w-auto shrink-0" />
               <p className="text-[15px] leading-relaxed text-ink/75">
-                A normal lender reads the oracle and pays out $500. Ko-Rema checks what 250 SAUCE would really
-                sell for, about two dollars, refuses, and pauses SAUCE for everyone until the prices agree.
+                A normal lender reads the oracle and pays out $500. Ko-Rema checks what 3 ORCA would really
+                sell for, a few dollars, refuses, and pauses ORCA for everyone until the prices agree.
               </p>
             </div>
           ) : (
@@ -819,49 +824,53 @@ function StepRow({ state, title, children }: { state: "done" | "active" | "todo"
 function TxLink({ hash, label }: { hash?: string; label: string }) {
   if (!hash) return null;
   return (
-    <a className="inline-flex items-center gap-1 font-mono text-[12px] underline underline-offset-4 hover:text-signal" href={`${HASHSCAN}/transaction/${hash}`} target="_blank" rel="noreferrer">
+    <a className="inline-flex items-center gap-1 font-mono text-[12px] underline underline-offset-4 hover:text-signal" href={explorer("tx", hash)} target="_blank" rel="noreferrer">
       {label} <ExternalLink className="h-3 w-3" />
     </a>
   );
 }
 
-function HcsLink({ hcsRef }: { hcsRef?: string }) {
-  if (!hcsRef) return null;
-  const topic = hcsRef.split("#")[0];
+function ReasonLink({ tx }: { tx?: string }) {
+  if (!tx) return null;
   return (
-    <a className="inline-flex items-center gap-1 font-mono text-[12px] underline underline-offset-4 hover:text-signal" href={`${HASHSCAN}/topic/${topic}`} target="_blank" rel="noreferrer">
-      the agent&apos;s reason on Hedera <ExternalLink className="h-3 w-3" />
+    <a className="inline-flex items-center gap-1 font-mono text-[12px] underline underline-offset-4 hover:text-signal" href={explorer("tx", tx)} target="_blank" rel="noreferrer">
+      the agent&apos;s reason on Solana <ExternalLink className="h-3 w-3" />
     </a>
   );
 }
 
 function LoanTracker({ loan }: { loan: LoanTrack }) {
-  const order: LoanStage[] = ["approve", "request", "deciding"];
+  const order: LoanStage[] = ["request", "approve", "deciding"];
   const idx = order.indexOf(loan.stage);
   const after = (i: number) => (loan.stage === "failed" ? "todo" : idx === -1 || idx > i ? "done" : idx === i ? "active" : "todo");
   return (
     <div className="border-[1.5px] border-ink bg-paperDeep p-4" aria-live="polite">
       <div className="label mb-3 text-ink/70">Your loan{loan.loanId != null ? ` #${loan.loanId}` : ""}</div>
       <ol className="space-y-3">
-        <StepRow state={after(0)} title={`Let the loan contract hold your ${loan.collateral} ${loan.symbol}`}>
-          {loan.stage === "approve" ? "Confirm the first request in your wallet." : <TxLink hash={loan.approveTx} label="approval" />}
+        <StepRow
+          state={loan.stage === "rejected" ? "bad" : after(0)}
+          title={`The agent checks the price of your ${loan.collateral} ${loan.symbol} and decides`}
+        >
+          {loan.stage === "request" && "A few seconds. Its reason goes on Solana in the same transaction as the loan."}
+          {loan.stage !== "request" && loan.stage !== "rejected" && loan.approvedUsdc != null && `Approved ${loan.approvedUsdc.toFixed(2)} USDC.`}
         </StepRow>
-        <StepRow state={after(1)} title="Send your loan request to Hedera">
-          {loan.stage === "request" ? "Confirm the second request in your wallet." : <TxLink hash={loan.requestTx} label="request" />}
+        <StepRow state={loan.stage === "rejected" ? "todo" : after(1)} title={`Sign: your ${loan.symbol} goes into the program's vault`}>
+          {loan.stage === "approve" ? "Confirm the request in your wallet." : null}
         </StepRow>
         <StepRow
-          state={loan.stage === "deciding" ? "active" : loan.stage === "approved" ? "done" : loan.stage === "rejected" ? "bad" : "todo"}
-          title="The agent checks the price and decides"
+          state={loan.stage === "deciding" ? "active" : loan.stage === "approved" ? "done" : "todo"}
+          title="Confirmed on Solana, USDC to your wallet"
         >
-          {loan.stage === "deciding" && "Usually under a minute. It writes its reason to Hedera before it acts."}
+          {loan.stage === "deciding" && (loan.borrowTx ? <TxLink hash={loan.borrowTx} label="loan" /> : "Sending...")}
+          {loan.stage === "approved" && <TxLink hash={loan.borrowTx} label="loan" />}
         </StepRow>
       </ol>
       {loan.stage === "approved" && (
         <div className="mt-4 border-l-4 border-borrow pl-3">
           <div className="font-display text-2xl uppercase leading-tight">${(loan.approvedUsdc ?? 0).toFixed(2)} USDC sent to your wallet</div>
           <p className="mt-1 text-[13px] leading-relaxed">
-            The agent now watches this loan around the clock. See it under <a className="underline" href="/positions">Positions</a>, and read <HcsLink hcsRef={loan.hcsRef} />. The same flow{" "}
-            <a className="underline" href="#mainnet">already ran on mainnet with real USDC</a>.
+            The agent now watches this loan around the clock. See it under <a className="underline" href="/positions">Positions</a>, and read <ReasonLink tx={loan.reasonTx} />. The same flow{" "}
+            <a className="underline" href="#mainnet">already ran end to end on devnet</a>.
           </p>
         </div>
       )}
@@ -869,7 +878,7 @@ function LoanTracker({ loan }: { loan: LoanTrack }) {
         <div className="mt-4 border-l-4 border-signal pl-3">
           <div className="font-display text-2xl uppercase leading-tight">The agent said no</div>
           <p className="mt-1 text-[13px] leading-relaxed">
-            Your collateral was returned. Read <HcsLink hcsRef={loan.hcsRef} />.
+            Your collateral never left your wallet. Read <ReasonLink tx={loan.reasonTx} />.
           </p>
         </div>
       )}
@@ -883,22 +892,23 @@ function ReplayTracker({ replay }: { replay: ReplayTrack }) {
     return <p className="border-l-4 border-signal pl-3 text-[14px] leading-relaxed">The replay didn&apos;t start: {replay.message}</p>;
   }
   const started = replay.stage !== "starting";
+  const rsym = replay.market ?? "ORCA";
   return (
     <div aria-live="polite">
       <ol className="space-y-3.5">
-        <StepRow state={started ? "done" : "active"} title="A fake SAUCE price goes into the testnet oracle">
+        <StepRow state={started ? "done" : "active"} title={`A fake ${rsym} price goes into the ${CLUSTER} oracle`}>
           <TxLink hash={replay.spikeTx} label="oracle write" />
         </StepRow>
-        <StepRow state={started ? "done" : "todo"} title="The attacker asks for $500 against 250 SAUCE">
-          {replay.loanId != null && <>Loan #{replay.loanId}. <TxLink hash={replay.requestTx} label="request" /></>}
+        <StepRow state={started ? "done" : "todo"} title={`The attacker asks for $${replay.requestedUsdc ?? 500} against ${replay.collateral ?? 3} ${rsym}`}>
+          {started && "Sent to the agent like any borrower's request."}
         </StepRow>
-        <StepRow state={replay.stage === "refused" ? "done" : started ? "active" : "todo"} title="The agent compares it with what SAUCE really sells for">
-          {replay.stage === "waiting" && "Checking the exchanges and a real SaucerSwap quote..."}
+        <StepRow state={replay.stage === "refused" ? "done" : started ? "active" : "todo"} title={`The agent compares it with what ${rsym} really sells for`}>
+          {replay.stage === "waiting" && "Checking the exchanges and a real Jupiter quote..."}
         </StepRow>
-        <StepRow state={replay.stage === "refused" ? "done" : "todo"} title="Refused, and SAUCE paused for everyone">
+        <StepRow state={replay.stage === "refused" ? "done" : "todo"} title={`Refused, and ${rsym} paused for everyone`}>
           {replay.stage === "refused" && (
             <>
-              No money left the pool. <HcsLink hcsRef={replay.hcsRef} />.
+              No money left the pool. <ReasonLink tx={replay.reasonTx} />.
             </>
           )}
         </StepRow>
@@ -907,7 +917,7 @@ function ReplayTracker({ replay }: { replay: ReplayTrack }) {
         <div className="mt-5 flex items-center gap-3 border-l-4 border-borrow pl-3">
           <PixelAgent mood="stop" className="h-12 w-auto shrink-0" />
           <p className="text-[14px] leading-relaxed">
-            A normal lender would have paid out $500. SAUCE reopens by itself once the prices agree again.
+            A normal lender would have paid out ${replay.requestedUsdc ?? 500}. {rsym} reopens by itself once the prices agree again.
           </p>
         </div>
       )}

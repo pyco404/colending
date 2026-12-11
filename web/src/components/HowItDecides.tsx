@@ -9,12 +9,12 @@ const STEPS = [
   {
     n: "01",
     title: "Asks the exchanges",
-    body: "Reads the price from Coinbase, KuCoin, Gate and MEXC, never from the pool it lends on. For HBARX it uses HBAR times Stader's published rate.",
+    body: "Reads the price from Pyth, Coinbase, KuCoin, Gate and MEXC, never from the pool it lends on. For jitoSOL it uses SOL times the Jito stake pool rate.",
   },
   {
     n: "02",
     title: "Asks what it really sells for",
-    body: "Gets a real SaucerSwap sell quote for your exact amount on Hedera mainnet. It lends against the lower of the two prices.",
+    body: "Gets a real Jupiter sell quote for your exact amount on Solana mainnet. It lends against the lower of the two prices.",
   },
   {
     n: "03",
@@ -24,7 +24,7 @@ const STEPS = [
   {
     n: "04",
     title: "Decides, writes it down, keeps watching",
-    body: "An AI picks the terms inside a rulebook it cannot edit, logs its reason to Hedera before acting, then guards the loan: hold through a fake dump, sell in chunks in a real crash.",
+    body: "An AI picks the terms inside a rulebook it cannot edit, logs its reason on Solana before acting, then guards the loan: hold through a fake dump, sell in chunks in a real crash.",
   },
 ];
 
@@ -50,7 +50,7 @@ export function HowItDecides() {
   );
 }
 
-/** The agent's own recent decisions, read live from its Hedera log. */
+/** The agent's own recent decisions, read live from the memos on its Solana transactions. */
 export function AgentActivity() {
   const [logs, setLogs] = useState<LogEntry[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -77,7 +77,7 @@ export function AgentActivity() {
       try {
         const res = await fetchLogs();
         if (!alive) return;
-        setLogs(res.logs);
+        setLogs(res.logs.filter((l) => l.record));
         setFailed(false);
       } catch {
         if (alive) setFailed(true);
@@ -93,11 +93,11 @@ export function AgentActivity() {
 
   const lines = (logs || [])
     .slice()
-    .sort((a, b) => Number(b.consensusTimestamp) - Number(a.consensusTimestamp))
+    .sort((a, b) => Number(b.blockTime ?? 0) - Number(a.blockTime ?? 0))
     .map((l) => ({ l, line: eventLine(l) }))
     .filter((x) => x.line)
-    // The same event is written to the agent's topic and the market's topic; show it once.
-    .filter((x, i, all) => !all.slice(0, i).some((y) => y.line!.title === x.line!.title && Math.abs(Number(y.l.consensusTimestamp) - Number(x.l.consensusTimestamp)) < 300))
+    // Repeated checks of the same thing within minutes: show it once.
+    .filter((x, i, all) => !all.slice(0, i).some((y) => y.line!.title === x.line!.title && Math.abs(Number(y.l.blockTime ?? 0) - Number(x.l.blockTime ?? 0)) < 300))
     .slice(0, 6);
 
   return (
@@ -110,7 +110,7 @@ export function AgentActivity() {
               What the agent did lately
             </h2>
             <p className="mt-1.5 font-mono text-[11px] text-paper/70">
-              It runs on its own, around the clock. Below: its latest decisions, read from its public log on Hedera.
+              It runs on its own, around the clock. Below: its latest decisions, read from its public memos on Solana.
             </p>
           </div>
         </div>
@@ -121,9 +121,9 @@ export function AgentActivity() {
       {beat?.loops && (
         <div className="grid gap-px border-b-[1.5px] border-paper/40 bg-paper/20 sm:grid-cols-2">
           <Pulse
-            label="Looking for new loan requests"
-            everySec={beat.loops.underwrite.everySec}
-            lastAt={beat.loops.underwrite.lastCheckAt}
+            label="Answering loan requests"
+            everySec={null}
+            lastAt={beat.loops.underwrite.lastDecisionAt}
           />
           <Pulse
             label="Re-checking every market and open loan"
@@ -135,11 +135,11 @@ export function AgentActivity() {
       {failed && !logs ? (
         <p className="p-5 font-mono text-xs text-paper/75 sm:px-6">The agent is waking up. Its log will appear here in a moment.</p>
       ) : !logs ? (
-        <p className="p-5 font-mono text-xs text-paper/75 sm:px-6">Reading the agent&apos;s log on Hedera...</p>
+        <p className="p-5 font-mono text-xs text-paper/75 sm:px-6">Reading the agent&apos;s log on Solana...</p>
       ) : (
         <ul className="divide-y divide-paper/20">
           {lines.map(({ l, line }) => (
-            <li key={l.hcsRef} className="grid gap-1 px-5 py-3.5 sm:grid-cols-[1fr_auto] sm:gap-4 sm:px-6">
+            <li key={l.signature} className="grid gap-1 px-5 py-3.5 sm:grid-cols-[1fr_auto] sm:gap-4 sm:px-6">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span
@@ -151,14 +151,14 @@ export function AgentActivity() {
                 {line!.body && <p className="mt-1 line-clamp-2 pl-4 text-[13px] leading-relaxed text-paper/75">{line!.body}</p>}
               </div>
               <div className="flex gap-3 pl-4 font-mono text-[11px] text-paper/60 sm:flex-col sm:items-end sm:gap-1 sm:pl-0">
-                <span>{timeAgo(l.consensusTimestamp)}</span>
+                <span>{timeAgo(l.blockTime)}</span>
                 <a
                   className="underline decoration-paper/40 underline-offset-4 hover:text-paper"
-                  href={`https://hashscan.io/testnet/topic/${l.topicId}`}
+                  href={l.explorer}
                   target="_blank"
                   rel="noreferrer"
                 >
-                  proof on Hedera
+                  proof on Solscan
                 </a>
               </div>
             </li>
@@ -169,7 +169,7 @@ export function AgentActivity() {
   );
 }
 
-function Pulse({ label, everySec, lastAt }: { label: string; everySec: number; lastAt: number | null }) {
+function Pulse({ label, everySec, lastAt }: { label: string; everySec: number | null; lastAt: number | null }) {
   const ago = lastAt ? Math.max(0, Math.round((Date.now() - lastAt) / 1000)) : null;
   return (
     <div className="flex items-center gap-3 bg-ink px-5 py-3 sm:px-6">
@@ -180,7 +180,9 @@ function Pulse({ label, everySec, lastAt }: { label: string; everySec: number; l
       <div className="min-w-0">
         <div className="text-[13px] font-semibold">{label}</div>
         <div className="font-mono text-[11px] text-paper/65">
-          every {everySec} s{ago != null ? `, last check ${ago < 2 ? "just now" : `${ago} s ago`}` : ", starting up"}
+          {everySec == null
+            ? `the moment one arrives${ago != null ? `, last decision ${ago < 2 ? "just now" : `${ago} s ago`}` : ""}`
+            : `every ${everySec} s${ago != null ? `, last check ${ago < 2 ? "just now" : `${ago} s ago`}` : ", starting up"}`}
         </div>
       </div>
     </div>

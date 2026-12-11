@@ -2,21 +2,15 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Lock, RefreshCw } from "lucide-react";
-import type { AgentEnsIdentity, MarketEnsRecords } from "@ko-rema/shared";
-import { fetchMarkets, MarketWithEns } from "@/lib/api";
-import {
-  formatEnsUpdatedAt,
-  ENS_ROOT_DOMAIN,
-  resolveAgentFromEnsV2,
-  resolveMarketFromEnsV2,
-} from "@/lib/ensv2";
+import { AgentCard, fetchAgentCard, fetchMarkets, MarketWithAccount } from "@/lib/api";
+import { CLUSTER_LABEL, formatUpdatedAt, MarketAccountView, readMarketAccount, shortKey } from "@/lib/onchain";
 import { Notice, PageHeader } from "@/components/ui";
 import { PixelAgent, PixelWindow } from "@/components/art/PixelAgent";
 
 export default function MarketsPage() {
-  const [markets, setMarkets] = useState<MarketWithEns[]>([]);
-  const [agentIdentity, setAgentIdentity] = useState<AgentEnsIdentity | null>(null);
-  const [directEnsMap, setDirectEnsMap] = useState<Record<string, MarketEnsRecords>>({});
+  const [markets, setMarkets] = useState<MarketWithAccount[]>([]);
+  const [agentIdentity, setAgentIdentity] = useState<AgentCard | null>(null);
+  const [directAccountMap, setDirectAccountMap] = useState<Record<string, MarketAccountView>>({});
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -24,13 +18,7 @@ export default function MarketsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [marketRes, agentRec, hbarxRec, hbarRec, sauceRec] = await Promise.allSettled([
-        fetchMarkets(),
-        resolveAgentFromEnsV2(`agent.${ENS_ROOT_DOMAIN}`),
-        resolveMarketFromEnsV2(`hbarx.${ENS_ROOT_DOMAIN}`),
-        resolveMarketFromEnsV2(`hbar.${ENS_ROOT_DOMAIN}`),
-        resolveMarketFromEnsV2(`sauce.${ENS_ROOT_DOMAIN}`),
-      ]);
+      const [marketRes, agentRec] = await Promise.allSettled([fetchMarkets(), fetchAgentCard()]);
 
       if (marketRes.status === "fulfilled") {
         setMarkets(marketRes.value.markets);
@@ -42,11 +30,12 @@ export default function MarketsPage() {
         setAgentIdentity(agentRec.value);
       }
 
-      const nextMap: Record<string, MarketEnsRecords> = {};
-      if (hbarxRec.status === "fulfilled") nextMap.hbarx = hbarxRec.value;
-      if (hbarRec.status === "fulfilled") nextMap.hbar = hbarRec.value;
-      if (sauceRec.status === "fulfilled") nextMap.sauce = sauceRec.value;
-      setDirectEnsMap(nextMap);
+      // Each market's PDA, read from Solana in the browser.
+      const list = marketRes.status === "fulfilled" ? marketRes.value.markets : [];
+      const reads = await Promise.allSettled(list.filter((m) => m.account).map((m) => readMarketAccount(m.account).then((v) => [m.key, v] as const)));
+      const nextMap: Record<string, MarketAccountView> = {};
+      for (const r of reads) if (r.status === "fulfilled") nextMap[r.value[0]] = r.value[1];
+      setDirectAccountMap(nextMap);
     } finally {
       setLoading(false);
     }
@@ -60,7 +49,7 @@ export default function MarketsPage() {
     <div className="space-y-8">
       <PageHeader
         code="KR—04"
-        meta="Resolved from ENSv2"
+        meta={`Read from ${CLUSTER_LABEL}`}
         title="Markets and"
         outline="agent identity"
         action={
@@ -70,19 +59,19 @@ export default function MarketsPage() {
           </button>
         }
       >
-        Read straight from ENSv2 (<span className="font-mono text-[13px]">UniversalResolverV2</span>{" "}
-        and <span className="font-mono text-[13px]">PermissionedResolver</span>). The agent writes
-        each market&apos;s risk settings itself, under a scoped Enhanced Access Control (EAC) role.
+        Read straight from Solana (each market&apos;s <span className="font-mono text-[13px]">Market</span>{" "}
+        account, a <span className="font-mono text-[13px]">PDA</span> of the Ko-Rema program). The agent
+        writes each market&apos;s status and exposure cap itself; the rulebook is out of its reach.
       </PageHeader>
 
-      {/* Agent ENSv2 identity card (agent.ko-rema.eth) */}
+      {/* Agent identity card (its public key) */}
       <section className="box fade-up bg-ink text-paper">
         <div className="flex flex-wrap items-center justify-between gap-4 p-5 sm:p-6">
           <div className="flex min-w-0 items-center gap-4">
             <PixelAgent mood="ok" className="h-16 w-auto shrink-0" />
             <div className="min-w-0">
               <h2 className="break-all font-display text-2xl uppercase leading-none sm:text-4xl">
-                agent.{ENS_ROOT_DOMAIN}
+                {agentIdentity ? shortKey(agentIdentity.agent, 6) : "agent"}
               </h2>
               <p className="label mt-2.5 leading-relaxed text-paper/70">
                 Agent identity and on-chain track record
@@ -90,14 +79,14 @@ export default function MarketsPage() {
             </div>
           </div>
           <span className="chip border-paper text-paper">
-            <Lock className="h-3 w-3" /> EAC scope: text on its own keys only
+            <Lock className="h-3 w-3" /> Agent key: status and caps only
           </span>
         </div>
 
         {agentIdentity ? (
           <dl className="grid grid-cols-2 gap-px border-t-[1.5px] border-paper/40 bg-paper/40 sm:grid-cols-3 lg:grid-cols-6">
-            <IdentityCell k="hederaAccount" v={agentIdentity.hederaAccount || "—"} />
-            <IdentityCell k="hcsTopic" v={agentIdentity.hcsTopic || "—"} />
+            <IdentityCell k="agent" v={agentIdentity.agent || "—"} />
+            <IdentityCell k="program" v={agentIdentity.programId || "—"} />
             <IdentityCell k="loansUnderwritten" v={agentIdentity.loansUnderwritten || "0"} />
             <IdentityCell k="attacksBlocked" v={agentIdentity.attacksBlocked || "0"} />
             <IdentityCell k="badDebtUsdc" v={`$${agentIdentity.badDebtUsdc || "0.00"}`} />
@@ -106,37 +95,37 @@ export default function MarketsPage() {
         ) : null}
         {agentIdentity ? (
           <p className="border-t-[1.5px] border-paper/40 px-5 py-3 font-mono text-[11px] text-paper/65 sm:px-6">
-            ko-rema.updatedAt: {formatEnsUpdatedAt(agentIdentity.updatedAt)}
+            updatedAt: {formatUpdatedAt(agentIdentity.updatedAt)}
           </p>
         ) : (
           <p className="border-t-[1.5px] border-paper/40 p-5 font-mono text-xs leading-relaxed text-paper/75 sm:px-6">
             {loading
-              ? `Resolving agent.${ENS_ROOT_DOMAIN} from ENSv2...`
-              : `agent.${ENS_ROOT_DOMAIN} did not resolve. Check the Sepolia RPC and that setup:ensv2 has published the records.`}
+              ? "Reading the agent's identity..."
+              : "The agent's identity could not be read. Check that the agent is online and the RPC is reachable."}
           </p>
         )}
       </section>
 
       {error && (
         <Notice tone="warn" title="Agent not reachable">
-          Live SaucerSwap depth comes from the Ko-Rema agent. Details: {error}
+          Live Jupiter depth comes from the Ko-Rema agent. Details: {error}
         </Notice>
       )}
 
       {markets.length === 0 ? (
         <div className="blueprint box fade-up flex flex-col items-center gap-5 px-5 py-12 text-center sm:flex-row sm:justify-center sm:text-left">
           <PixelAgent lens mood="idle" className="h-20 w-auto shrink-0" />
-          <PixelWindow title="SaucerSwap V2 + V3" className="max-w-md">
+          <PixelWindow title="Jupiter + order books" className="max-w-md">
             {loading
-              ? "Resolving ENSv2 subnames and live depth..."
+              ? "Reading market accounts and live depth..."
               : "No market depth yet. It appears when the agent is online."}
           </PixelWindow>
         </div>
       ) : (
         <div className="grid gap-6 md:grid-cols-3">
           {markets.map((m, i) => {
-            const ens = directEnsMap[m.key] || m.ensRecords;
-            const status = ens?.status || m.status;
+            const acct = directAccountMap[m.key] || m.onChain;
+            const status: string = acct?.status || m.status;
             return (
               <article
                 key={m.key}
@@ -147,9 +136,9 @@ export default function MarketsPage() {
                   <div className="min-w-0">
                     <h3 className="font-display text-4xl uppercase leading-none">{m.symbol}</h3>
                     <div className="mt-2 break-all font-mono text-[11px] text-ink/70">
-                      {m.ensName}
+                      {m.account}
                     </div>
-                    <div className="mt-0.5 font-mono text-[11px] text-ink/70">Priced as mainnet {m.tokenId} · testnet token {m.tokenAddress.slice(0, 8)}…</div>
+                    <div className="mt-0.5 font-mono text-[11px] text-ink/70">Priced as mainnet {shortKey(m.mainnetMint)} · test mint {shortKey(m.mint)}</div>
                   </div>
                   <span
                     className={`chip ${
@@ -165,32 +154,32 @@ export default function MarketsPage() {
                 </div>
 
                 <div className="flex-1 p-4">
-                  <div className="label mb-3 text-ink/65">ENSv2 text records</div>
+                  <div className="label mb-3 text-ink/65">Market account (PDA)</div>
                   <dl className="font-mono text-xs">
-                    <RecordRow k="haircut" v={ens?.haircut || `${(m.haircutBps / 100).toFixed(2)}%`} />
-                    <RecordRow k="maxLTV" v={ens?.maxLTV || `${(m.maxLtvBps / 100).toFixed(1)}%`} />
+                    <RecordRow k="haircut" v={`${(m.haircutBps / 100).toFixed(2)}%`} />
+                    <RecordRow k="maxLTV" v={`${(m.maxLtvBps / 100).toFixed(1)}%`} />
                     <RecordRow
                       k="capacity"
-                      v={ens?.capacity || `$${Math.round(m.liquidationCapacityUsdc).toLocaleString()}`}
+                      v={`$${Math.round(m.liquidationCapacityUsdc).toLocaleString()}`}
                     />
-                    <RecordRow k="hcsTopic" v={ens?.hcsTopic || m.hcsTopicId || "unset"} />
                     <RecordRow
-                      k="loanbook"
-                      v={ens?.loanbook ? `${ens.loanbook.slice(0, 8)}...` : "unset"}
+                      k="exposure"
+                      v={acct ? `$${Math.round(acct.exposureUsdc).toLocaleString()} / ${acct.exposureCapUsdc > 0 ? `$${Math.round(acct.exposureCapUsdc).toLocaleString()}` : "no cap yet"}` : "unset"}
                     />
-                    <RecordRow k="updatedAt" v={formatEnsUpdatedAt(ens?.updatedAt)} />
+                    <RecordRow k="loansOpened" v={acct ? String(acct.loansOpened) : "unset"} />
+                    <RecordRow k="updatedAt" v={formatUpdatedAt(directAccountMap[m.key]?.updatedAt || m.onChain?.statusChangedAt)} />
                   </dl>
                 </div>
 
                 <div className="blueprint grid grid-cols-2 border-t-[1.5px] border-ink font-mono">
                   <div className="border-r border-white/50 p-3.5">
-                    <div className="label text-white/70">V2 depth</div>
+                    <div className="label text-white/70">Jupiter depth</div>
                     <div className="mt-2 text-sm font-semibold tabular-nums">
                       ${m.v2DepthUsdc.toLocaleString()}
                     </div>
                   </div>
                   <div className="p-3.5">
-                    <div className="label text-white/70">V3 skew / spread</div>
+                    <div className="label text-white/70">Book skew / spread</div>
                     <div className="mt-2 text-sm font-semibold tabular-nums">
                       {m.orderbookTelemetry.bidAskSkew.toFixed(2)} /{" "}
                       {m.orderbookTelemetry.spreadBps} bps

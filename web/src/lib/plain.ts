@@ -14,9 +14,9 @@ export function reasonSentence(d: ValuationDecision): string {
     case "APPROVED_AT_REQUESTED_SIZE":
       return `Your ${sym} would really sell for enough to cover this loan with room to spare, so the agent lends the full amount.`;
     case "DOWNSIZED_BY_EXIT_VALUATION_LTV":
-      return `The agent lends against what your ${sym} would actually sell for on SaucerSwap, not the quoted price, so it offers less than you asked.`;
+      return `The agent lends against what your ${sym} would actually sell for on Jupiter, not the quoted price, so it offers less than you asked.`;
     case "DOWNSIZED_BY_LIQUIDATION_CAPACITY":
-      return `SaucerSwap could not absorb a sale of all this ${sym} without a big price drop, so the agent lends only what it could safely recover.`;
+      return `Jupiter could not absorb a sale of all this ${sym} without a big price drop, so the agent lends only what it could safely recover.`;
     case "DOWNSIZED_BY_ATTACK_COST":
     case "CHEAP_TO_FAKE":
       return `It would be cheap for someone to fake the ${sym} price right now, so the agent keeps the loan small enough that faking it would not pay.`;
@@ -29,7 +29,7 @@ export function reasonSentence(d: ValuationDecision): string {
       return `This much ${sym} is too small to back a loan. Try a larger deposit.`;
     case "INSUFFICIENT_LIQUIDATION_CAPACITY":
     case "NO_EXIT_LIQUIDITY":
-      return `There is not enough ${sym} liquidity on SaucerSwap to sell this collateral if the loan went bad, so the agent will not lend.`;
+      return `There is not enough ${sym} liquidity on Jupiter to sell this collateral if the loan went bad, so the agent will not lend.`;
     case "MARKET_PAUSED":
       return `The ${sym} market is paused after a suspicious price, so no new loans for now.`;
     default:
@@ -49,6 +49,7 @@ export function verdictHeadline(d: ValuationDecision): string {
 
 /** Turns an agent log entry into a short headline and sentence for the activity feed. */
 export function eventLine(log: LogEntry): { title: string; body: string; tone: "ok" | "warn" | "stop" } | null {
+  if (!log.record) return null;
   const r = log.record as unknown as {
     eventType: string;
     market?: string;
@@ -77,13 +78,17 @@ export function eventLine(log: LogEntry): { title: string; body: string; tone: "
     case "CIRCUIT_BREAKER_RESET":
       return { title: `Reopened ${m}: prices agree again`, body: why, tone: "ok" };
     case "ATTACK_REPLAY_STARTED":
-      return { title: `Someone replayed the Bonzo attack on ${m}`, body: "A fake price went into the testnet oracle, followed by a loan request against it.", tone: "warn" };
+      return { title: `Someone replayed the Bonzo attack on ${m}`, body: "A fake price went into the devnet replay feed, followed by a loan request against it.", tone: "warn" };
     case "DEFENSE_DECISION":
       return { title: `Watching ${loan} on ${m}: ${String(p.action || "").replace(/_/g, " ").toLowerCase()}`, body: why, tone: "warn" };
     case "HEALTH_WARNING":
       return { title: `${loan} on ${m} got close to liquidation`, body: why, tone: "warn" };
     case "LIQUIDATION_CHUNK":
       return { title: `Sold part of ${loan} on ${m} in chunks`, body: why, tone: "warn" };
+    case "CREDIT_UPDATED":
+      return { title: `Updated a borrower's credit after ${loan || "a loan"}`, body: why, tone: "ok" };
+    case "EXPOSURE_CAP_SET":
+      return { title: `Set the ${m} lending cap from the cost to fake its price`, body: why, tone: "ok" };
     case "SCENARIO_RUN": {
       const ko = (p.koRema || {}) as Record<string, unknown>;
       return { title: `Lab test on ${m}: ${String(ko.action || "").toLowerCase()}`, body: why.replace(/^Simulation "[^"]*": Ko-Rema [^.]*\.\s*/, ""), tone: "warn" };
@@ -93,8 +98,8 @@ export function eventLine(log: LogEntry): { title: string; body: string; tone: "
   }
 }
 
-export function timeAgo(consensusTimestamp: string): string {
-  const s = Math.max(0, Date.now() / 1000 - Number(consensusTimestamp));
+export function timeAgo(unixSeconds: string | number | null | undefined): string {
+  const s = Math.max(0, Date.now() / 1000 - Number(unixSeconds ?? 0));
   if (s < 90) return "just now";
   if (s < 3600) return `${Math.round(s / 60)} min ago`;
   if (s < 86400) return `${Math.round(s / 3600)} h ago`;

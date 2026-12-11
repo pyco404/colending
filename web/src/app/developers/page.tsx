@@ -6,68 +6,64 @@ import { CopyBlock } from "./CopyBlock";
 export const metadata: Metadata = {
   title: "Call Ko-Rema from your agent",
   description:
-    "Four ways for software to ask Ko-Rema what collateral is really worth and whether it would lend: free REST, x402 pay per answer, HCS-10 and ENS.",
+    "Four ways for software to ask Ko-Rema what collateral is really worth and whether it would lend: free REST, x402 pay per answer, its on-chain decision log and its agent card.",
 };
 
-const API = "https://ko-rema-agent.onrender.com";
-const HCS10_ACCOUNT = "0.0.11753348";
-const HCS10_INBOUND = "0.0.11753351";
-const ENS_NAME = "agent.ko-rema.eth";
+const API = process.env.NEXT_PUBLIC_AGENT_API_URL || "https://ko-rema-agent.onrender.com";
 
 const REST_SNIPPET = `curl -X POST ${API}/api/quote \\
   -H "content-type: application/json" \\
-  -d '{"marketKey":"hbarx","collateralAmount":2000,"requestedUsdc":100}'`;
+  -d '{"marketKey":"jitosol","collateralAmount":20,"requestedUsdc":100}'`;
 
-const X402_SNIPPET = `// npm i @x402/core @x402/fetch @x402/hedera
+const X402_SNIPPET = `// npm i @x402/core @x402/fetch @x402/svm @solana/kit
 import { x402Client } from "@x402/core/client";
 import { wrapFetchWithPayment } from "@x402/fetch";
-import { createClientHederaSigner, PrivateKey } from "@x402/hedera";
-import { ExactHederaScheme } from "@x402/hedera/exact/client";
+import { registerExactSvmScheme } from "@x402/svm/exact/client";
+import { createKeyPairSignerFromBytes } from "@solana/kit";
 
-const signer = createClientHederaSigner(
-  "0.0.YOUR_ACCOUNT",
-  PrivateKey.fromStringED25519(process.env.HEDERA_KEY!),
-  { network: "hedera:testnet" }
+// A devnet keypair holding a little devnet USDC (faucet.circle.com)
+const signer = await createKeyPairSignerFromBytes(
+  Uint8Array.from(JSON.parse(process.env.SOLANA_KEYPAIR!))
 );
-const client = new x402Client()
-  .register("hedera:*", new ExactHederaScheme(signer))
-  // HBAR is allowed explicitly, capped at 1 HBAR per payment
-  .setSpendControls({ allowedAssets: [{ network: "hedera:testnet", asset: "0.0.0", maxAmountPerPayment: "100000000" }] });
+const client = registerExactSvmScheme(new x402Client(), { signer });
 
 const payFetch = wrapFetchWithPayment(fetch, client);
 const res = await payFetch("${API}/x402/quote", {
   method: "POST",
   headers: { "content-type": "application/json" },
-  body: JSON.stringify({ market: "hbarx", collateral: 2000, usdc: 100 }),
+  body: JSON.stringify({ market: "jitosol", collateral: 20, usdc: 100 }),
 });
 const { result, payment } = await res.json();
-console.log(result.action, payment.hashscan);`;
+console.log(result.action, payment.solscan);`;
 
-const HCS10_SNIPPET = `Ko-Rema account   ${HCS10_ACCOUNT}
-Inbound topic     ${HCS10_INBOUND}
+const MEMO_SNIPPET = `// npm i @solana/web3.js
+import { Connection, PublicKey } from "@solana/web3.js";
 
-1. Send a connection request to the inbound topic (HCS-10).
-2. On the connection topic, ask in plain English:
-   "what is 50000 SAUCE really worth?"
-   "borrow 60 USDC against 2000 HBAR"
-3. Or send JSON:
-   {"op":"quote","market":"hbar","collateral":2000,"usdc":60}`;
+const agent = new PublicKey((await (await fetch("${API}/agent")).json()).agent);
+const rpc = new Connection("https://api.devnet.solana.com");
+for (const s of await rpc.getSignaturesForAddress(agent, { limit: 20 })) {
+  // memo is "[len] {json}": the decision, written right before the action it explains
+  const json = s.memo?.replace(/^\\[\\d+\\]\\s*/, "");
+  if (json) console.log(s.signature, JSON.parse(json).eventType);
+}`;
 
-const ENS_SNIPPET = `// npm i viem
-import { createPublicClient, http } from "viem";
-import { sepolia } from "viem/chains";
-import { normalize } from "viem/ens";
+const AGENT_SNIPPET = `// npm i @solana/web3.js @coral-xyz/anchor
+import { PublicKey } from "@solana/web3.js";
+// program: an Anchor Program built from the Ko-Rema IDL (shared/src/idl.ts in the repo)
+const card = await (await fetch("${API}/agent")).json();
+// card.agent     -> the agent's public key
+// card.programId -> the Ko-Rema program it signs for
+// card.endpoints -> quote, borrow, markets, logs, policy, credit, x402
 
-const ens = createPublicClient({ chain: sepolia, transport: http() });
-const name = normalize("${ENS_NAME}");
-const api  = await ens.getEnsText({ name, key: "agent-endpoint[api]" });
-const paid = await ens.getEnsText({ name, key: "agent-endpoint[x402]" });
-// api  -> ${API}
-// paid -> ${API}/x402`;
+// Check the key both ways: the program's config account names the one
+// key allowed to approve loans.
+const [config] = PublicKey.findProgramAddressSync([Buffer.from("config")], new PublicKey(card.programId));
+const onChain = await program.account.config.fetch(config);
+console.log(onChain.agent.toBase58() === card.agent);`;
 
 const PRICES = [
-  { path: "/x402/assess", price: "0.05 HBAR", what: "What the collateral is really worth: oracle price, the real SaucerSwap exit for your size, divergence, manipulation flag and the cost to fake the price." },
-  { path: "/x402/quote", price: "0.1 HBAR", what: "Would Ko-Rema lend this: approve, downsize or reject, the max USDC and the reason." },
+  { path: "/x402/assess", price: "0.0025 USDC", what: "What the collateral is really worth: oracle price, the real Jupiter exit for your size, divergence, manipulation flag and the cost to fake the price." },
+  { path: "/x402/quote", price: "0.005 USDC", what: "Would Ko-Rema lend this: approve, downsize or reject, the max USDC and the reason." },
 ];
 
 function Way({
@@ -127,7 +123,7 @@ export default function DevelopersPage() {
       <Way
         n="2"
         title="x402: pay per answer"
-        lead="No account and no API key. Your agent pays a few cents of HBAR on Hedera for each answer. The first call returns 402 with the price. Sign the transfer, call again, and the answer comes back with the payment receipt on HashScan. You only pay when there is an answer."
+        lead="No account and no API key. Your agent pays a fraction of a cent in USDC on Solana for each answer. The first call returns 402 with the price. Sign the transfer, call again, and the answer comes back with the payment receipt on Solscan. You only pay when there is an answer."
         links={[{ href: `${API}/x402`, label: "Price list" }]}
       >
         <div className="grid gap-3 sm:grid-cols-2">
@@ -142,37 +138,37 @@ export default function DevelopersPage() {
           ))}
         </div>
         <p className="font-mono text-[12px] text-ink/70">
-          Hedera testnet, exact scheme, paid in HBAR to the agent&apos;s own account. Settled by the x402.org facilitator.
+          Solana devnet, exact scheme, paid in USDC to the agent&apos;s own account. Settled by the x402.org facilitator.
         </p>
         <CopyBlock label="TypeScript" code={X402_SNIPPET} />
       </Way>
 
       <Way
         n="3"
-        title="HCS-10: talk to it on Hedera"
-        lead="Ko-Rema is a registered OpenConvAI agent. Open a connection and ask in plain English. Every question and answer is a message on Hedera consensus."
+        title="Read its decisions on Solana"
+        lead="Every action the agent signs carries an SPL Memo with its decision, right before the action, in the same transaction. The program refuses agent actions without one. Read them straight from any RPC, no API needed."
         links={[
-          { href: `https://hashscan.io/testnet/topic/${HCS10_INBOUND}`, label: "Inbound topic" },
-          { href: `https://hashscan.io/testnet/account/${HCS10_ACCOUNT}`, label: "Agent account" },
+          { href: `${API}/api/logs`, label: "Decoded log" },
+          { href: `${API}/agent`, label: "Agent card" },
         ]}
       >
-        <CopyBlock label="How to ask" code={HCS10_SNIPPET} />
+        <CopyBlock label="TypeScript" code={MEMO_SNIPPET} />
       </Way>
 
       <Way
         n="4"
-        title="Find it by name"
+        title="Find it by key"
         lead={
           <>
-            You do not need to hard code a URL. <span className="font-mono">{ENS_NAME}</span> carries
-            its own endpoints as ENS text records: <span className="font-mono">agent-endpoint[api]</span> for
-            the free API and <span className="font-mono">agent-endpoint[x402]</span> for the paid one. This
-            site finds the agent the same way.
+            The agent is a public key. <span className="font-mono">/agent</span> returns its key, the
+            program it signs for and every endpoint: <span className="font-mono">quote</span> for the free
+            API and <span className="font-mono">x402</span> for the paid one. The program&apos;s config
+            account names the same key, so anyone can check it both ways.
           </>
         }
-        links={[{ href: `https://sepolia.app.ens.domains/${ENS_NAME}`, label: "View records" }]}
+        links={[{ href: `${API}/agent`, label: "View the card" }]}
       >
-        <CopyBlock label="TypeScript" code={ENS_SNIPPET} />
+        <CopyBlock label="TypeScript" code={AGENT_SNIPPET} />
       </Way>
     </div>
   );

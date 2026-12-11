@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { fetchMarkets, fetchScenarios, MarketWithEns, runScenario, ScenarioInfo, ScenarioResult } from "@/lib/api";
+import { fetchMarkets, fetchScenarios, MarketWithAccount, runScenario, ScenarioInfo, ScenarioResult } from "@/lib/api";
+import { explorer, shortKey } from "@/lib/onchain";
 import { Notice, PageHeader } from "@/components/ui";
 import { PixelAgent, PixelWindow, type AgentMood } from "@/components/art/PixelAgent";
 
-const HCS_AGENT_TOPIC = "0.0.11742470";
 
 function moodFor(action: string): AgentMood {
   if (/REFUSE|PAUSE/.test(action)) return "stop";
@@ -20,7 +20,7 @@ function money(n?: number) {
 
 export default function LabPage() {
   const [scenarios, setScenarios] = useState<ScenarioInfo[]>([]);
-  const [markets, setMarkets] = useState<MarketWithEns[]>([]);
+  const [markets, setMarkets] = useState<MarketWithAccount[]>([]);
   const [results, setResults] = useState<Record<string, ScenarioResult>>({});
   const [running, setRunning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,9 +51,9 @@ export default function LabPage() {
     <div className="space-y-10">
       <PageHeader code="KR—05" meta="Scenario lab" title="Can it be" outline="fooled?">
         Every lender reads a price as a fact. Ko-Rema treats a price move as a claim and checks it
-        against the exchanges, the SaucerSwap pool and what it would cost to fake. Each scenario below
+        against the exchanges, the Jupiter routes and what it would cost to fake. Each scenario below
         takes today&apos;s live market, changes one thing, and runs the agent&apos;s real decision code
-        and its AI. No money moves and no loan is opened; each run is written to the agent's public log on Hedera.
+        and its AI. No money moves and no loan is opened; each run is written to the agent's public log on Solana.
       </PageHeader>
 
       {error && (
@@ -66,12 +66,12 @@ export default function LabPage() {
         <h2 className="font-display text-3xl uppercase leading-none">What it costs to fake each price</h2>
         <p className="max-w-[68ch] text-[15px] leading-relaxed text-ink/85">
           To steal with inflated collateral, an attacker has to push the exchange order books the oracle
-          reads AND the SaucerSwap pool, far enough that a loan is worth more than the collateral.
+          reads AND the Jupiter routes, far enough that a loan is worth more than the collateral.
           Ko-Rema measures that cost live and keeps total lending in each market below half of it.
         </p>
         <div className="grid gap-3 sm:grid-cols-3">
-          {(markets.length ? markets : [{ key: "hbarx" }, { key: "hbar" }, { key: "sauce" }]).map((m) => {
-            const mk = m as MarketWithEns;
+          {(markets.length ? markets : [{ key: "sol" }, { key: "jitosol" }, { key: "jup" }, { key: "orca" }]).map((m) => {
+            const mk = m as MarketWithAccount;
             return (
               <div key={mk.key} className="box px-4 py-4">
                 <div className="label text-ink/65">{(mk.symbol || mk.key).toUpperCase()}</div>
@@ -83,7 +83,7 @@ export default function LabPage() {
                     ? mk.attackCostUsd < 50_000
                       ? `Cheap to fake. Total lending kept under ${money(mk.attackCostUsd / 2)}.`
                       : "Too deep to fake profitably."
-                    : "live from SaucerSwap and exchange books"}
+                    : "live from Jupiter and exchange books"}
                 </div>
               </div>
             );
@@ -152,16 +152,16 @@ export default function LabPage() {
                           : r.koRema.decidedBy === "rule_agreed"
                             ? `Required by the rulebook; the AI (${r.koRema.model}) agreed`
                             : `Chosen by the AI (${r.koRema.model}) inside the rulebook`}
-                        {r.hcsRef && (
+                        {r.decisionSignature && (
                           <>
                             {" "}·{" "}
                             <a
                               className="underline"
-                              href={`https://hashscan.io/testnet/topic/${HCS_AGENT_TOPIC}`}
+                              href={explorer("tx", r.decisionSignature)}
                               target="_blank"
                               rel="noreferrer"
                             >
-                              logged on Hedera ({r.hcsRef})
+                              logged on Solana ({shortKey(r.decisionSignature)})
                             </a>
                           </>
                         )}
@@ -177,7 +177,7 @@ export default function LabPage() {
 
       <PixelWindow title="Simulated, on purpose" mood="idle" className="max-w-[760px]">
         These runs change prices in memory only, so you can see every case on demand. The real attack
-        replay on the Borrow page does the Bonzo attack on Hedera testnet with real transactions.
+        replay on the Borrow page does the Bonzo attack on Solana devnet with real transactions.
       </PixelWindow>
     </div>
   );

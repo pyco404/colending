@@ -1,34 +1,37 @@
 import type {
-  AgentEnsIdentity,
+  AgentIdentity,
+  DecisionRecord,
   EnrichedPosition,
-  HcsAuditRecord,
-  MarketEnsRecords,
+  MarketAccountRecord,
   MarketKey,
   MarketSnapshot,
   ValuationDecision,
 } from "@ko-rema/shared";
 
-import { discoverAgentApiFromEns } from "./ensv2";
+export type BorrowOutcome = "approved" | "rejected" | "paused";
 
-/** Used only if agent.ko-rema.eth cannot be read; the app finds the agent through ENS first. */
-const FALLBACK_API_BASE =
-  process.env.NEXT_PUBLIC_AGENT_API_URL || "http://localhost:4000";
+const API_BASE = process.env.NEXT_PUBLIC_AGENT_API_URL || "http://localhost:4000";
 
 async function apiBase(): Promise<string> {
-  return (await discoverAgentApiFromEns()) ?? FALLBACK_API_BASE;
+  return API_BASE;
 }
 
-export interface MarketWithEns extends MarketSnapshot {
+export interface MarketWithAccount extends MarketSnapshot {
   oracleSource?: string;
-  ensRecords?: MarketEnsRecords | null;
+  /** The Market PDA as the agent read it (the page also reads it itself). */
+  onChain?: MarketAccountRecord | null;
 }
 
+/** One decision memo, read back from the agent's transactions. */
 export interface LogEntry {
-  topicId: string;
-  sequenceNumber: number;
-  hcsRef: string;
-  consensusTimestamp: string;
-  record: HcsAuditRecord;
+  signature: string;
+  slot: number;
+  blockTime: number | null;
+  failed: boolean;
+  sha256: string | null;
+  compact: boolean;
+  record: DecisionRecord | null;
+  explorer: string;
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -54,10 +57,10 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
 export interface AgentHeartbeat {
   loops?: {
-    underwrite: { everySec: number; lastCheckAt: number | null };
+    /** Loans are decided on request (the borrower asks, the agent answers at once). */
+    underwrite: { onRequest: true; lastDecisionAt: number | null };
     defense: { everySec: number; lastCheckAt: number | null };
   };
-  hcs10?: { running: boolean; connections: number } | null;
 }
 
 export function fetchHeartbeat() {
@@ -65,7 +68,7 @@ export function fetchHeartbeat() {
 }
 
 export function fetchMarkets() {
-  return apiFetch<{ markets: MarketWithEns[] }>("/api/markets");
+  return apiFetch<{ markets: MarketWithAccount[] }>("/api/markets");
 }
 
 export function fetchQuote(payload: {
@@ -85,38 +88,72 @@ export function fetchPositions(borrower?: string) {
   return apiFetch<{ positions: EnrichedPosition[] }>(`/api/positions${qs}`);
 }
 
-export function fetchLogs(topicId?: string) {
-  const qs = topicId ? `?topicId=${encodeURIComponent(topicId)}` : "";
-  return apiFetch<{ logs: LogEntry[] }>(`/api/logs${qs}`);
+export function fetchLogs(market?: string) {
+  const qs = market ? `?market=${encodeURIComponent(market)}` : "";
+  return apiFetch<{ agent: string | null; cluster: string; logs: LogEntry[] }>(`/api/logs${qs}`);
 }
 
-export function fetchEnsSummary() {
-  return apiFetch<{
-    rootDomain: string;
-    network: string;
-    universalResolver: string;
-    permissionedResolver: string | null;
-    agentIdentity: AgentEnsIdentity;
-    markets: MarketEnsRecords[];
-  }>("/api/ens");
+export interface AgentCard extends AgentIdentity {
+  name: string;
+  description: string;
+  explorer: string | null;
+  decisionLog: string;
+  endpoints: Record<string, string>;
+  paid: Array<{ path: string; priceUsdc: number }>;
+}
+
+/** The agent's identity: its public key, the program it signs for, endpoints and track record. */
+export function fetchAgentCard() {
+  return apiFetch<AgentCard>("/agent");
+}
+
+/** The agent's answer to a loan request: approved comes with a transaction for the borrower to sign. */
+export interface BorrowResult {
+  decision: ValuationDecision;
+  outcome: BorrowOutcome;
+  transaction?: string;
+  lastValidBlockHeight?: number;
+  signature?: string;
+  memo: string;
+  sha256: string;
+  memoIsCompact: boolean;
+}
+
+export function requestBorrow(payload: { marketKey: MarketKey; collateralAmount: number; requestedUsdc: number; borrower: string }) {
+  return apiFetch<BorrowResult>("/api/borrow", { method: "POST", body: JSON.stringify(payload) });
 }
 
 export function requestFaucet(payload: { address: string; marketKey: MarketKey }) {
   return apiFetch<{
     symbol: string;
     amount: number;
-    tokenAddress: string;
-    mintTxHash: string;
-    gasHbar: number;
-    gasTxHash: string | null;
+    mint: string;
+    signature: string;
+    gasSol: number;
+    usdc: number;
   }>("/api/faucet", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export interface ReplayTrack {
+  id: string;
+  stage: "waiting" | "refused" | "failed";
+  spikeSignature: string;
+  market: string;
+  collateral: number;
+  requestedUsdc: number;
+  outcome?: BorrowOutcome;
+  decision?: ValuationDecision;
+  decisionSignature?: string;
+  message?: string;
+  startedAt: string;
+}
+
 export function startAttackReplay() {
-  return apiFetch<{ loanId: number; oracleSpikeTxHash: string; requestLoanTxHash: string }>(
-    "/api/replay-attack",
-    { method: "POST" }
-  );
+  return apiFetch<ReplayTrack>("/api/replay-attack", { method: "POST" });
+}
+
+export function fetchReplay(id: string) {
+  return apiFetch<ReplayTrack>(`/api/replay-attack/${encodeURIComponent(id)}`);
 }
 
 export interface ScenarioInfo {
@@ -145,7 +182,8 @@ export interface ScenarioResult {
     reasonCode?: string;
     verdict?: string;
   };
-  hcsRef?: string;
+  /** Signature of the decision memo transaction. */
+  decisionSignature?: string;
   ranAt: string;
 }
 

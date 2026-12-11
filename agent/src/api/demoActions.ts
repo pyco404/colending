@@ -4,6 +4,7 @@ import {
   createAssociatedTokenAccountIdempotentInstruction,
   createMintToInstruction,
   getAssociatedTokenAddressSync,
+  getMint,
 } from "@solana/spl-token";
 import { randomUUID } from "crypto";
 import { MarketKey, ValuationDecision } from "@ko-rema/shared";
@@ -21,6 +22,8 @@ const FAUCET_AMOUNTS: Record<MarketKey, number> = {
 };
 /** Devnet SOL for fees and the rent of the loan, credit and USDC accounts (about 0.007 SOL). */
 const FAUCET_GAS_SOL = 0.03;
+/** Test USDC sent with collateral so a borrower can pay the interest when repaying (only when the demo key mints USDC). */
+const FAUCET_INTEREST_USDC = 5;
 const FAUCET_COOLDOWN_MS = 10 * 60_000;
 const REPLAY_COOLDOWN_MS = 5 * 60_000;
 
@@ -98,6 +101,17 @@ export class DemoActions {
       createAssociatedTokenAccountIdempotentInstruction(demo.publicKey, ata, owner, mint),
       createMintToInstruction(mint, ata, demo.publicKey, amount)
     );
+    const usdcMint = new PublicKey(this.config.usdcMint);
+    const mintsUsdc = await getMint(this.chain.connection, usdcMint)
+      .then((m) => m.mintAuthority?.equals(demo.publicKey) ?? false)
+      .catch(() => false);
+    if (mintsUsdc) {
+      const usdcAta = getAssociatedTokenAddressSync(usdcMint, owner);
+      tx.add(
+        createAssociatedTokenAccountIdempotentInstruction(demo.publicKey, usdcAta, owner, usdcMint),
+        createMintToInstruction(usdcMint, usdcAta, demo.publicKey, BigInt(FAUCET_INTEREST_USDC * 1e6))
+      );
+    }
     const balance = await this.chain.connection.getBalance(owner).catch(() => 0);
     const sendGas = balance < 0.01 * LAMPORTS_PER_SOL;
     if (sendGas) {
@@ -112,6 +126,7 @@ export class DemoActions {
       mint: def.mint,
       signature,
       gasSol: sendGas ? FAUCET_GAS_SOL : 0,
+      usdc: mintsUsdc ? FAUCET_INTEREST_USDC : 0,
     };
   }
 

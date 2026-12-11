@@ -1,5 +1,6 @@
 "use client";
 
+import { CLUSTER_LABEL } from "@/lib/onchain";
 import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -18,7 +19,7 @@ const NAV_ITEMS = [
 
 export function Navbar() {
   const pathname = usePathname();
-  const { address, providerLabel, connecting, connectHashPack, disconnect } = useWallet();
+  const { address, providerLabel, connecting, connectWallet, disconnect } = useWallet();
 
   useEffect(() => {
     if (typeof window !== "undefined" && !window.location.hash) {
@@ -65,7 +66,7 @@ export function Navbar() {
         <div className="flex items-center gap-3">
           <span className="label hidden items-center gap-2 text-ink lg:inline-flex">
             <span className="pulse-dot h-2 w-2 bg-signal" />
-            Status : Hedera testnet
+            Status : {CLUSTER_LABEL}
           </span>
 
           {address ? (
@@ -82,7 +83,7 @@ export function Navbar() {
               </button>
             </div>
           ) : (
-            <button onClick={connectHashPack} disabled={connecting} className="btn !px-3 !py-2">
+            <button onClick={connectWallet} disabled={connecting} className="btn !px-3 !py-2">
               <Wallet className="h-3.5 w-3.5" />
               {connecting ? "Connecting" : "Connect wallet"}
             </button>

@@ -10,9 +10,9 @@ import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 
 export const metadata: Metadata = {
-  title: "Ko-Rema — Autonomous Exit-Priced Lending on Hedera",
+  title: "Ko-Rema — Autonomous Exit-Priced Lending on Solana",
   description:
-    "An oracle can lie, a market cannot. Ko-Rema lends USDC against real SaucerSwap V2/V3 exit liquidity with HCS audit logs and ENSv2 live risk records.",
+    "An oracle can lie, a market cannot. Ko-Rema lends USDC against real Jupiter exit liquidity, with an on-chain memo for every decision and live risk accounts on Solana.",
 };
 
 export const viewport: Viewport = {
