@@ -26,3 +26,10 @@ npm-debug.log*
 Thumbs.db
 *.tsbuildinfo
 .mainnet-proof-borrower.key
+
+# Anchor / Solana
+target/
+.anchor/
+test-ledger/
+
+

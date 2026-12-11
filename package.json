@@ -21,9 +21,22 @@
     "dev:agent": "npm --workspace=agent run dev",
     "dev:web": "npm --workspace=web run dev",
     "test": "npm run test:contracts && npm run test:agent",
-    "build": "npm run build:shared && npm run compile:contracts && npm run build:agent && npm run build:web"
+    "build": "npm run build:shared && npm run compile:contracts && npm run build:agent && npm run build:web",
+    "build:program": "anchor build",
+    "test:program": "anchor test"
   },
   "engines": {
     "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@coral-xyz/anchor": "^0.32.1",
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0",
+    "@types/chai": "^4.3.20",
+    "@types/mocha": "^10.0.10",
+    "chai": "^4.5.0",
+    "mocha": "^10.8.2",
+    "ts-mocha": "^10.1.0",
+    "typescript": "^5.9.3"
   }
 }
