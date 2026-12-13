@@ -1,0 +1,34 @@
+{
+  "cluster": "devnet",
+  "programId": "6iPADawRVHc4WBofh4hCDxvQXLcACEtbHnubqkFqvR2",
+  "admin": "3J58VF4HmCTXcbbqc47BHZxotR3fd6mA2PazXjD3egYv",
+  "agent": "12wqUN9EFpPP1eMAfMJY2pWpyj1ubeQ9gezBbWhZan3p",
+  "demoAuthority": "5X16U3TUVJQ3VPqUh4aEWDuNbYc2m3URKRUHCt8XtGwH",
+  "usdcMint": "EsUuGSdsexZ5xqJs1Kpmrd8y8AJs1DukCzVJQH174vj2",
+  "config": "Fm3iA87HZQtyywV2qWg1pnxSM294Ty6p7qmnCbqXNLmB",
+  "policy": "Hv8EhdZxwc5zGdchyZ6VgQnHBgimyWSKVBSTNibpvg8p",
+  "usdcVault": "2MN647Jxe8sQYd8egkBxryDndwYReN39dxDn7LNoiQ4h",
+  "markets": {
+    "sol": {
+      "mint": "2jvEAJgZGVS3xpJ7fEnD8gkEGin8JezWAWCtsV2qFidM",
+      "market": "M48WPfWonXv52uBFu7eHBeNqkmyYqCdQbyb4MumnPFK",
+      "collateralVault": "FnZjXA1BNRb2iy7bVoUyCsvJd3CJoT6a2TByGVxvLNwX"
+    },
+    "jitosol": {
+      "mint": "4dkvwBFTVRzvsZNcq8JWCUVhTF8zKqhgGccHHLo3aXL5",
+      "market": "J6qNBni38ytdfzQpxdsSopc8QRhZMpRsN6R3EMiFogFA",
+      "collateralVault": "7aVMfvDSAzneD9Z1e5NxBBMiSub9drphRRgsZZWbHReU"
+    },
+    "jup": {
+      "mint": "GKLrpxmad4Xy22urXAgsRBKbakDXMYTAfPgNTFCRge5T",
+      "market": "4ayRjNoNvHMzjE7SQnqm9D2zYvGrEkE6nzu57LtiXC3w",
+      "collateralVault": "HBAp2P8jDmJEqaRkj9jBAEa37xCxpcZs9fJEEFZEMoWZ"
+    },
+    "orca": {
+      "mint": "FL4MwQEuoAX6UGv6sh67M9vjt22n7tVvuwLpzTcazSEB",
+      "market": "CWtj6EbQnQA1VUKCKZRsvYxd6PTV7BUJt5oG72SK6M7j",
+      "collateralVault": "A8tzJ3z8i8tBsGPp4gk5cYTsYsGkuZ3149yHaCeTmpbZ"
+    }
+  },
+  "createdAt": "2026-12-11T13:10:06.523Z"
+}
