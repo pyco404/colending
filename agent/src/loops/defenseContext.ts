@@ -9,6 +9,9 @@ import {
 /** Below this exit health the AI is asked what to do; below 1.0 liquidation is the default. */
 export const WARNING_HEALTH = 1.15;
 
+/** A pool discount from here up is reported as a gap, even when it is too small to allow a hold. */
+const NOTABLE_DISCOUNT_BPS = 100;
+
 export interface HoldPolicy {
   /** Longest the agent may refuse to liquidate into a suspected manipulated dump. */
   maxHoldMinutes: number;
@@ -69,8 +72,12 @@ export function assessDefense(
     !state.oracleReplayActive &&
     cexHealth >= policy.holdMinCexHealth &&
     heldMinutes < policy.maxHoldMinutes;
+  // A gap under the rulebook's limit is not "agreement": say how big it is, so this line never
+  // contradicts the measured gap listed next to it in the facts.
   const holdReason = !suspectedDump
-    ? "Pool and exchanges agree, so the price move looks real."
+    ? poolDiscountBps >= NOTABLE_DISCOUNT_BPS
+      ? `Pool is ${(poolDiscountBps / 100).toFixed(1)}% below the exchanges, less than the ${policy.minPoolDiscountBps / 100}% gap the rulebook requires before a hold.`
+      : "Pool is not meaningfully below the exchanges, so nothing suggests it was pushed down."
     : state.oracleReplayActive
       ? "The oracle itself is under a replay attack, so the exchange price cannot be trusted either."
       : cexHealth < policy.holdMinCexHealth

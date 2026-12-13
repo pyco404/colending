@@ -13,7 +13,7 @@ interface E2eProof {
   market?: string;
   faucet?: string;
   borrow?: { signature: string; loanId: number; approvedUsdc: number; requestedUsdc: number; collateral: number; exitValueUsdc: number; reasoning: string };
-  defense?: { action: string; decision: string; sales: string[]; collateralSold?: number; forced?: boolean };
+  defense?: { poolFactor?: number; action: string; decision: string; sales: string[]; collateralSold?: number; forced?: boolean };
   repay?: string;
   credit?: { tier: string; update: string | null };
   replay?: { spike: string; decision?: string; approvedUsdc: number; marketPausedOnChain: boolean | null };
@@ -70,8 +70,16 @@ function proofSteps(p: E2eProof) {
       label: "sale",
       extra: { href: explorer("tx", p.defense.decision), label: "its reason" },
     });
+  } else if (p.defense?.action === "HOLD") {
+    const cut = p.defense.poolFactor ? `${Math.round((1 - p.defense.poolFactor) * 100)}%` : "";
+    steps.push({
+      what: "Sell quotes dropped, the agent held",
+      detail: `In a drill with Jupiter quotes cut ${cut ? `by ${cut}` : "down"}, the agent chose to hold${p.defense.forced ? " (forced by the operator)" : ""} and sold nothing. It wrote its reason on Solana.`,
+      href: explorer("tx", p.defense.decision),
+      label: "its reason",
+    });
   }
-  if (p.repay) steps.push({ what: "Repaid, collateral returned", detail: `The borrower paid back and got the rest of the ${sym}${p.credit ? `; its credit is now ${p.credit.tier}` : ""}.`, href: explorer("tx", p.repay), label: "repay", ...(p.credit?.update ? { extra: { href: explorer("tx", p.credit.update), label: "credit update" } } : {}) });
+  if (p.repay) steps.push({ what: "Repaid, collateral returned", detail: `The borrower paid back and got ${p.defense?.sales?.length ? "the rest of" : "all of"} the ${sym}${p.credit ? `; its credit is now ${p.credit.tier}` : ""}.`, href: explorer("tx", p.repay), label: "repay", ...(p.credit?.update ? { extra: { href: explorer("tx", p.credit.update), label: "credit update" } } : {}) });
   if (p.replay?.decision) steps.push({ what: "The Bonzo replay was refused", detail: `A fake price on the long-tail market: the agent lent ${usd(p.replay.approvedUsdc)} and paused the market in the same transaction.`, href: explorer("tx", p.replay.decision), label: "refusal", extra: { href: explorer("tx", p.replay.spike), label: "the fake price" } });
   return steps;
 }

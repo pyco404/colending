@@ -1,1 +1,45 @@
-{}
+{
+  "cluster": "devnet",
+  "programId": "6iPADawRVHc4WBofh4hCDxvQXLcACEtbHnubqkFqvR2",
+  "agent": "12wqUN9EFpPP1eMAfMJY2pWpyj1ubeQ9gezBbWhZan3p",
+  "model": "anthropic:claude-sonnet-5-5",
+  "ranAt": "2026-12-13T03:06:47.403Z",
+  "faucet": "HpSmc1b4L6BMKqXrNwjtxCZ5rmQLiSZqa565A9u5bA6jMcyJHkEmQCynyWMd6ajMPUwHL32uqdEs9j626NAgERz",
+  "market": "SOL",
+  "borrower": "DKB5s7K43fFymE9ayXCwcsbGFZzJmN6uTgtFjfn3caSq",
+  "borrow": {
+    "signature": "5AQvp4H7t4wziN1ZQfpTVHuhkcKaSUofUVzvFR1Jqwr9xm1HfHEqxfAJ3qJKAQziEaQakP1Dw1MaiBGuc7uZHR8L",
+    "loanId": 2,
+    "approvedUsdc": 392.63,
+    "requestedUsdc": 450,
+    "collateral": 10,
+    "exitValueUsdc": 577.481043,
+    "oracleValueUsdc": 577.4,
+    "reasoning": "The requested $450.00 exceeds the largest safe loan, so I downsize to $392.63 at the 6800 bps max safe LTV. The order book is healthy with a bid/ask skew of 0.338, a 2 bps spread, no manipulation flag and $0 of active book debt, so no further tightening is needed."
+  },
+  "defense": {
+    "poolFactor": 0.88,
+    "forced": false,
+    "action": "HOLD",
+    "model": "anthropic:claude-sonnet-5-5",
+    "reasoning": "Exit health is 1.100, above the 1.000 liquidation line and below the 1.15 warning level, so no forced liquidation applies. The pool is 12.0% below the exchange price with a bid/ask skew of 0.34 and a 2 bps spread, which is not conclusive, so I hold and avoid selling into a possibly depressed pool.",
+    "decision": "5RwJrf7o1NNmLDPZZMzYAs3NWGFmJa7JU3y2Lis6kvtuZWwy9KRFhgyhe33ufwnVrj5tKUpRBBiRyamkE5f1yZaF",
+    "sales": [],
+    "collateralSold": 0
+  },
+  "repay": "Gw9jZdYSc2skX1vbp8yPPMGLB9XoHczkDskHXKpw3AeDp3RN5D1oTryrZqPxTD6ZL6jgtcJzvgPC3JZF4Fg8B3e",
+  "credit": {
+    "account": "DpemASnJs8mfY9U6TNrhFKQ6JmFPZeS9hmbPFFCthHUx",
+    "tier": "good",
+    "loansRepaid": 1,
+    "update": "4P7n1GQF8BfaaMV6Q8oMzAXnkgu83C1bm7LBuJ9Kryx6JSj9zFssVXo6xxTKiEpGxepmjQM8JTTg24DWhaWUdP6e"
+  },
+  "replay": {
+    "spike": "3sd7Je4HqLUrviB2ZKSCousoVGUi8ms5SyhimSPao3ZFYCaPtYGsxSATnyxRLGrBC22CGTzGWUBnREVEJZFfGk9p",
+    "outcome": "paused",
+    "approvedUsdc": 0,
+    "reasonCode": "ORACLE_EXIT_DIVERGENCE_9784036525_BPS",
+    "decision": "5HAd1Qt2ZrbSkKqShbztdcmunFmn6qFpP6XT2cG4AdX7SaCi4jfevGVDeDV4xSFzBMXEvZ4y6L4REiHoMWt9ceb5",
+    "marketPausedOnChain": true
+  }
+}
